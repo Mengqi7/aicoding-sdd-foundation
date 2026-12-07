@@ -502,5 +502,59 @@
     "content": "最终交接，现停止工作，由你接管。已完成：接口约定及安全边界审核；未完成：代码、测试、red/green日志，未修改任何文件。\n固定接口：src/io/store.ts — initialize(root:string,project:unknown):void；createChange(root:string,id:string,plan:unknown,control:unknown,spec:string):void；loadChange(root:string,id:string):{plan:unknown;control:unknown}；saveControl(root:string,id:string,seq:number,control:unknown):void。同步，失败throw Error；seq为预期旧序列。\nsrc/io/runner.ts — runCheck(root:string,spec:CheckSpec,outputDir:string):Promise<CheckResult>；CheckSpec={id:string;executable:string;argv:string[];cwd:string;timeoutMs:number;mode:'exit'|'junit';expectedCases:{classname:string;name:string}[]}；CheckResult={exitCode:number|null;timedOut:boolean;stdout:string;stderr:string;logPath:string;cases?:{classname:string;name:string;status:'passed'|'failed'|'skipped'}[]}。JUnit来源约定stdout XML，不混日志；仅exitCode===0且!timedOut可判exit模式通过。\n其余接口：paths.ts resolveInside(root:string,relative:string):string；store.ts readJson(root:string,relative:string):unknown；git.ts gitHead(root:string):string，changedPaths(root:string,base:string,target:string):string[]，assertCandidate(root:string,base:string,target:string,allow:string[],deny:string[]):void；reports.ts parseJUnit(text:string,expectedCases:{classname:string;name:string}[]):JUnitCase[]。\n核心已确认控制记录顶层schemaVersion='4.2.0'、changeId=id、seq为非负安全整数；save必须唯一ControlSchema校验旧新记录，旧seq===参数seq、新seq===参数seq+1。initialize拒绝覆盖既存.sdd；create三个文件spec.md/plan.json/control.json；save使用owned wx lock+同目录tmp rename。runner仅本机process.execPath做真实执行、shell:false、仓内cwd、最小显式env，禁止透传凭证/NODE_OPTIONS。无法继续原因：worker为明确只读搜索角色，禁止创建文件或修改状态命令。上述都是契约，不是已落盘exports。",
     "timestamp": "2026-12-07T05:48:55.838Z",
     "read": true
+  },
+  {
+    "id": "msg-1796622747306-ecqg98",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "确认已停止全部探索与写入，事实上本worker从未写入任何文件；主代理可接管，不会发生并发编辑。实际结果：仅接口/安全边界交接，无落盘IO模块、测试或red/green日志。最低固定签名：initialize(root:string,project:unknown):void；createChange(root:string,id:string,plan:unknown,control:unknown,spec:string):void；loadChange(root:string,id:string):{plan:unknown;control:unknown}；saveControl(root:string,id:string,seq:number,control:unknown):void（seq为预期旧序列）。runCheck(root:string,spec:CheckSpec,outputDir:string):Promise<{exitCode:number|null;timedOut:boolean;stdout:string;stderr:string;logPath:string;cases?:{classname:string;name:string;status:'passed'|'failed'|'skipped'}[]}>。这些均为约定，非实际exports。",
+    "timestamp": "2026-12-07T05:52:27.306Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622788078-q2v43q",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已停止全部工作，确认不会写入或继续探索；此前也从未写入。实际结果：0个落盘文件、0次测试运行、无运行中命令。请主代理立即接管全部核心文件，不会冲突。当前接口：SCHEMA_VERSION='4.2.0'；Plan顶层schemaVersion/changeId/baseCommit/tier/sourceRefs/scenarios/tasks/checks/protectedPaths；Control顶层schemaVersion/changeId/seq/node/planRevision/approval/activeAttempt/candidates/receipts/latestRuns/review/archive；commands.type=approve/start/record/accept-run/receipt/advance/verify/review/archive/redo/revise；decideTransition({plan,control},command,now)返回{allowed,from,to,blockers,invalidations,next,control}；deriveAction(plan,control)、assessCoverage(plan,control,now)。接口仅建议，未实现，主代理可按实际实现调整。",
+    "timestamp": "2026-12-07T05:53:08.078Z",
+    "read": true
+  },
+  {
+    "id": "resp-1796622794571-picedo",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1796622750594\",\"approve\":true,\"reason\":\"\",\"from\":\"io-builder\",\"timestamp\":\"2026-12-07T05:53:14.571Z\"}",
+    "timestamp": "2026-12-07T05:53:14.571Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622794576-2gaksa",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> Member 'io-builder' was stopped by the system/runtime, not by the user (for example a shutdown handshake timeout or a team/runtime teardown). Any unreported deliverables may be missing; verify the workspace, then re-spawn/reassign that member or finish the work yourself. </system_reminder>",
+    "timestamp": "2026-12-07T05:53:14.576Z",
+    "read": true
+  },
+  {
+    "id": "resp-1796622800608-x8w37w",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1796622750598\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"core-builder\",\"timestamp\":\"2026-12-07T05:53:20.608Z\"}",
+    "timestamp": "2026-12-07T05:53:20.608Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622800611-3row4v",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> Member 'core-builder' was stopped by the system/runtime, not by the user (for example a shutdown handshake timeout or a team/runtime teardown). Any unreported deliverables may be missing; verify the workspace, then re-spawn/reassign that member or finish the work yourself. </system_reminder>",
+    "timestamp": "2026-12-07T05:53:20.611Z",
+    "read": true
   }
 ]

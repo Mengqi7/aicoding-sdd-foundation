@@ -2,16 +2,18 @@
 
 给「用 AI 写代码」加一层轻量控制平面：以变更为单位组织有效事实、执行已批准验法，并据当前证据判定下一步与交付资格。
 
-> **当前进入自举开发：v4.2 架构基线，按切片验证与编码。** 首片纯资格判定已实现并通过16项测试；完整CLI、schema/typecheck、runner与宿主/CI仍未完成。现有 `scripts/` 保持冻结。
+> **当前范围：v4.2 本地 CLI 自举。** 本仓库是首个开发案例；接入示例仅展示产物，不是外部项目实测。现有 `scripts/` 保持冻结。阶段状态、实测结果和未完成项见 [自举总览](.sdd/OVERVIEW.md)。
 > 宿主负责代码生成、编辑和工具循环；本产品负责计划、范围、证据和放行规则。不会承诺本地不可伪造、任意工具不可绕过或上下文永不丢失。
 
 ## 先读哪份文档
 
 | 文档 | 是什么 | 状态 |
 |---|---|---|
-| [`designs/sdd-foundation-harness-design-v4.2.md`](designs/sdd-foundation-harness-design-v4.2.md) | **唯一权威架构 v4.2**：首版范围、核心实体、状态/门禁、候选/证据、恢复、宿主与CI边界 | 本轮定稿，运行待验证 |
-| [`designs/sdd-foundation-admission-v4.2.md`](designs/sdd-foundation-admission-v4.2.md) | 按能力分层准入；T1–T5是阶段范围映射，不作一次大任务派发 | 后续实验按片执行 |
-| [`designs/sdd-foundation-self-bootstrap.md`](designs/sdd-foundation-self-bootstrap.md) | 开发本项目的SB需求、B01–B08切片、问题/证据/修复闭环 | B01已验证，后续未完成 |
+| [自举总览](.sdd/OVERVIEW.md) | 本项目需求、设计、任务、实际进度与阶段证据 | 当前入口 |
+| [模拟接入产物](examples/consumer-project/PRODUCT-SHAPE.md) | 其他项目接入后的固定目录，所有验证均为 `NOT_RUN` | 结构示意 |
+| [`designs/sdd-foundation-harness-design-v4.2.md`](designs/sdd-foundation-harness-design-v4.2.md) | **唯一权威架构 v4.2**：首版范围、核心实体、状态/门禁、候选/证据、恢复、宿主与CI边界 | 本轮按本地范围实施 |
+| [`designs/sdd-foundation-admission-v4.2.md`](designs/sdd-foundation-admission-v4.2.md) | 按能力分层准入；T1–T5是阶段范围映射，不作一次大任务派发 | 扩展验收路线 |
+| [`designs/sdd-foundation-self-bootstrap.md`](designs/sdd-foundation-self-bootstrap.md) | 开发本项目的SB需求、B01–B08切片、问题/证据/修复闭环 | 当前交付以自举总览为准 |
 | [`designs/sdd-foundation-harness-design-v4.md`](designs/sdd-foundation-harness-design-v4.md) | v4.1 历史设计，不再作为实现依据 | 被替代 |
 | [`designs/sdd-foundation-harness-review-v1.md`](designs/sdd-foundation-harness-review-v1.md) | 历史诊断，部分前文结论已在其后文撤回，不作为当前能力证明 | 历史 |
 | `designs/archive/` | v0–v3 历史稿，保留供审计 | 历史 |
@@ -27,17 +29,26 @@
 6. 原始日志/锁/机器路径与可提交控制材料分区，保留原用户规则，适配可退出。
 7. 明确建议、本地检查、宿主事件、受保护CI的不同边界；无实际验证不声明支持。
 
-## 下一阶段
+## 本地 CLI 开发与复跑
 
-本项目就是首个真实案例：依据 [自举需求与切片](designs/sdd-foundation-self-bootstrap.md) 逐片开发，问题记录在 `designs/self-bootstrap/issues.jsonl`，接续状态在 `designs/self-bootstrap/progress.json`。首片使用 `npm.cmd test`（Windows）或 `npm test`，当前16项通过；Node TS剥离有实验性警告，完整typecheck尚未执行。
+Windows PowerShell，使用 Node.js ≥22.16.0 和 Git。依赖已按锁文件安装时，可直接运行：
 
-下一步B02锁定TypeScript工具链，形成完整合同/schema与状态转换；对应存储、Git、runner、宿主实验在各片前执行，不阻塞无关纯内核，不提前宣称整套工具已可用。
+```powershell
+npm.cmd run typecheck
+npm.cmd test
+npm.cmd run build
+node dist\cli.js help --json
+```
+
+本地使用顺序：`init` → `plan` → `approve` → 每卡 `run` / `record` / `verify` → 末卡后再次 `verify` → `review` → `review --evidence <evidenceDigest>` → `archive` → `handoff`。`go` / `board` 只读。任务正常失败允许 `redo --task <id> --actor <本地角色>`，保留历史并要求新 `attempt`；若检查是否停止不明，不能重跑。`record` 使用已有 Git 候选，不替项目提交代码。完整复跑和限制见 [交接](.sdd/changes/self-development/deliverables/05-handoff.md)。
+
+已归档但缺少交接文件时，可用 `handoff --write` 补导，不覆盖手工交接。此入口只适合信任的本地工作区和会等待子进程结束的已批准 Node 检查；不能提供进程树停止证明，也不是沙箱或远程鉴权系统。不接入外部真实项目、插件、其他 Agent 或受保护 CI。
 
 ## 历史 Python 基线说明
 
 以下目录、命令与旧实测记录仅说明基线，不是 v4.2 使用指南；本轮未复跑旧实测。已知局限包括缺失六个阶段门禁、部分驱动/范围检查静默放行、RTM仅需求与任务、推进路径检查不一致、用户规则直接覆盖。不要将 `drive.py --check-only` 用作完整可信CI，不要在已有规则项目直接运行 `adapt --tools all`。
 
-## 目录
+### 历史 Python 目录
 
 ```
 sdd-foundation/
@@ -64,7 +75,7 @@ sdd-foundation/
     └── evidence/                # 证据文件
 ```
 
-## 快速开始
+### 历史 Python 命令示意
 
 ```bash
 cd <你的项目>
@@ -84,7 +95,7 @@ py -3 scripts/sdd.py advance --owner <你>        # 门禁全过 + 交接已填 
 
 日常就三件事：`context` 重建现场 → `next --prompt` 拿动作包 → 做完跑 `gate`。
 
-## 命令
+### 历史 Python 命令表
 
 | 命令 | 作用 |
 |---|---|

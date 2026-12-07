@@ -61,5 +61,32 @@
     "content": "本轮需要完成全链而不是持续规划。请立即发当前接口约定，即使未实现；如无法继续请停止并最终返回已做部分，主代理接管。不再追加探索。",
     "timestamp": "2026-12-07T05:48:13.242Z",
     "read": true
+  },
+  {
+    "id": "msg-1796622716876-wtbq8r",
+    "from": "team-lead",
+    "to": "io-builder",
+    "type": "message",
+    "content": "用户再次要求继续。请立即停止继续探索，发送当前接口/实际结果。没有落盘文件就明确说明，主代理需接管。不要在主代理接管时继续编辑以免冲突。请回复是否已停止写入。",
+    "timestamp": "2026-12-07T05:51:56.876Z",
+    "read": true
+  },
+  {
+    "id": "shutdown-1796622750594",
+    "from": "team-lead",
+    "to": "io-builder",
+    "type": "shutdown_request",
+    "content": "{\"type\":\"shutdown_request\",\"request_id\":\"shutdown-1796622750594\",\"timeout_ms\":60000,\"reason\":\"本轮无源码结果可集成，主代理收回编辑任务，请停止全部编辑并结束。\",\"from\":\"team-lead\",\"timestamp\":\"2026-12-07T05:52:30.594Z\"}",
+    "timestamp": "2026-12-07T05:52:30.594Z",
+    "read": true
+  },
+  {
+    "id": "nudge-1796622780605-hypsp9",
+    "from": "team-lead",
+    "to": "io-builder",
+    "type": "message",
+    "content": "Reminder: a previous shutdown_request (request_id=shutdown-1796622750594) is still awaiting your response.\nPer the Shutdown Protocol, you MUST reply now with:\n  send_message(type='shutdown_response', approve=true, request_id='shutdown-1796622750594')\nIf you have unreported deliverables, send them via send_message first, then acknowledge.\nForce termination will occur shortly if no response is received.",
+    "timestamp": "2026-12-07T05:53:00.605Z",
+    "read": true
   }
 ]

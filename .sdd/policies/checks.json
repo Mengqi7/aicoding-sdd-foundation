@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "4.2.0",
+  "allowedExecutables": [
+    "node"
+  ],
+  "envAllow": [
+    "PATH",
+    "TMPDIR",
+    "SDD_REPORT"
+  ],
+  "envValues": {},
+  "skipIsFailure": true
+}

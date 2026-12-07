@@ -13,8 +13,10 @@
     plan.json                    机器任务/检查/来源
     control.json                 当前节点（示意DRAFT）
     records/                     实际工具将生成不可变历史
-    deliverables/                阶段交付、测试、集成、评审、交接
+    deliverables/                五份固定交付（全部 NOT_RUN）
   local/                         原始结果/锁/执行包（实际使用不入Git）
 ```
 
-真实使用：工具init建立目录，plan引入任务、批准；run生成包、record核候选；verify执行真实检查；review批准当前摘要；archive重判资格。示意中不制造历史测试报告或通过记录。
+从 [需求](.sdd/changes/sample-change/spec.md) → [设计](.sdd/changes/sample-change/design.md) → [任务](.sdd/changes/sample-change/tasks.md) → [交付进度](.sdd/changes/sample-change/deliverables/overview.md) 阅读。示例 JSON 是结构示意，不是可导入的批准计划，也不制造历史测试报告或通过记录。
+
+真实使用：工具 `init` 建立目录，`plan` 引入任务，`approve` 批准；`run` 生成包、`record` 核对真实候选；`verify` 收集证据；`review` 核对并批准当前摘要；`archive` 重新判定资格。

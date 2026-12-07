@@ -16,10 +16,11 @@
 ## 阶段导航
 
 1. [需求](changes/self-development/spec.md)
-2. [设计与范围修订](changes/self-development/design.md)
+2. [设计](changes/self-development/design.md)与[范围修订](changes/self-development/scope-revision.md)
 3. [任务与交付清单](changes/self-development/tasks.md)
-4. `changes/self-development/deliverables/`：阶段交付、测试、集成、审查、交接
-5. [历史自举问题](../designs/self-bootstrap/issues.jsonl)
-6. `local/bootstrap-evidence/`：实际命令原件；模拟示例不进入这里
+4. [当前进度](changes/self-development/progress.md)与[开发问题台账](changes/self-development/development-issues.md)
+5. [阶段交付](changes/self-development/deliverables/01-stage-delivery.md) · [测试](changes/self-development/deliverables/02-test-report.md) · [集成](changes/self-development/deliverables/03-integration-report.md) · [评审](changes/self-development/deliverables/04-review.md) · [交接](changes/self-development/deliverables/05-handoff.md)
+6. [历史自举问题](../designs/self-bootstrap/issues.jsonl)
+7. `local/bootstrap-evidence/`：当前会话实跑原件使用 `continue-` 前缀；模拟示例不进入这里。
 
 完成状态以实际测试与交付报告为准，不以模板存在或Agent自报完成为准。
