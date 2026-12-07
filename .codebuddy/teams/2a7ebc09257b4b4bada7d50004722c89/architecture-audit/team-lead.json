@@ -1,0 +1,506 @@
+[
+  {
+    "id": "msg-1796609469535-q6rz91",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已确认可读取 `D:/new_workspace/agent-search/my-openspec`，按只读方式审查设计与执行边界。当前环境没有 TaskList/TaskUpdate 工具（已查找），因此不能更新团队任务状态；结果会通过消息完整交付。",
+    "timestamp": "2026-12-07T02:11:09.535Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609519489-7aui3h",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "基线已核实：权威设计是 `designs/sdd-foundation-harness-design-v4.md` v4.1（2026-12-06），现有 `scripts/` 明确冻结 Python baseline，目录尚无 `src/`/`package.json`/`tests/`，因此不会把 Node 设计尚未落地判成生产 bug。发现额外的设计级矛盾：§4.6 已改四态，但 §8 Verdict 仍三态；CheckSpec 明定按空格切 argv，却给含引号 JSON 的 curl 示例；唯一事实源 v4.1 已删掉 v3 的 L0/L1 精确策略但仍把 L0+L1 列为 M1 验收。将汇总最多15项含代码证据的完整结果。",
+    "timestamp": "2026-12-07T02:11:59.489Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609584685-tg7u8x",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "本地代表已定位：skills 中 Harness/engineering/patterns/spec-helper，cache 中 superpowers 4.0.3；marketplace 中 hookify、requirements-driven-workflow、agent-team-agile-workflow。安装登记只列 superpowers，不列后三者；不能把 marketplace 文档等同已安装可用。spec-helper 的 Harness 实际是 Harness CI/CD YAML（mvn -DskipTests），不是 agent harness。正在汇总8项机制/局限与行号。",
+    "timestamp": "2026-12-07T02:13:04.685Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609632505-v536wu",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "只读架构评审结果（第一部分：基线、完整流程、优势与边界）。\n\n一、目录与版本基线\n- 工作区 `d:/new_workspace/aicoding-sdd-foundation`；Git HEAD `7e65c20`（合并初始提交）；只读 `git status --short` 仅见 `?? .codebuddy/`，未修改文件。目录：`designs/`（当前2份+archive历史4份）、`scripts/`（12个Python文件）、`templates/`（4份MD）、`README.md`、`sdd.config.json`；隐藏项有 `.git/`、`.codebuddy/`、`.gitignore`、`.gitattributes`。当前无运行时 `.sdd/`、Node `src/`/`package.json`、测试目录。\n- 权威版本是2026-12-06的v4.1，不是文件名中的v4；现状评估报告v1.1。Python运行状态schema是2.0.0、动作协议AAEP/1.0；目标Node状态4.0.0、AAEP/2.0，明确属于重写设计而非已发版产品。\n```3:6:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n> 设计台账：2026-12-06 ... **v4.1**\n> **本文件取代 v0–v3** ... 不得作为实现依据。\n```\n```16:19:d:/new_workspace/aicoding-sdd-foundation/README.md\n权威架构 v4.1（唯一事实源）\nscripts/ ... 冻结为 baseline ... 只锁退出码语义\n```\n\n二、当前实际模块与流程\n- `scripts/sdd.py`是参数入口；`lib/common.py`确定cwd/SDD_ROOT、读取根目录sdd.config.json；`lib/state.py`持有8阶段、原子写state、门禁产物SHA256；现有门禁只有DoR、RTM、Scope（context内置函数）；`lib/context.py`两区快照+任务卡解析；`lib/nextaction.py`阶段规程/动作包；`lib/handoff.py`七段交接；`lib/adapters.py`六工具适配；`drive.py`可选宿主调度循环。\n- 完整意图链：init → adapt → 写需求 → gate dor → context/note → advance clarify→design → 写现状/影响面/契约/ADR→gate design→decompose → 任务卡/依赖/验收→gate tasks→build → next选卡→宿主修改→guard→gate build→test → 红绿/覆盖率→gate test→review → 回归/审查→gate review→verify → 真环境/RTM→gate verify→archived。\n- 实际可跑的受控推进仅clarify→design：后续6个阶段门禁文件不存在，`sdd.py gate`返回用法错误2而非1；不能宣称当前已跑通全链。CLI已注册门禁名，但README明确M1才补齐，不属于隐瞒。\n```76:80:d:/new_workspace/aicoding-sdd-foundation/scripts/sdd.py\nif not script.exists():\n    fail(f\"门禁脚本不存在: {script}\", EXIT_USAGE)\n```\n```142:146:d:/new_workspace/aicoding-sdd-foundation/README.md\nM0 ... 已完成\nM0.5 ... 已完成\nM1：补齐 design/tasks/build/test/review/verify 六道门禁\n```\n- v4.1目标六层：P薄控制平面；E宿主loop/脚本掌推进；T检查执行器与授权分离；C稳定头+卡区+尾区；S状态/ledger/断言锁/产物锁/证据manifest；L本地hook+CI+宿主hook；V确定性检查+独立裁判。目标实施M0契约→M1易用入口→M2断言→M3挂载→M4裁判→M5恢复协作。\n\n三、已有优势（确实有，不建议重造）\n1. 产品边界克制：不生成代码、不保证业务正确、不许把语义裁判等同真理，不强绑具体模型。\n2. 可移植文件状态+门禁退出码；现有record_gate锁实际文件SHA256，advance查修改/删除；state单文件tmp+replace降低截断风险。\n3. GENERATED重算/MANUAL保留、决策与死路显式维护、handoff七段及证据索引，形成跨会话重建机制；不是只有口号。\n4. Scope确实比对staged/unstaged/untracked，能捕获普通范围越界；动作包同时提供JSON与提示词；适配壳指向AGENTS单源。\n5. v4.1已明确四态+n/a政策、失败2/3次升级、独立裁判、版本绑定、幂等、分档预算、稳定序列化及黄金fixture/红队计划。不能评成“完全没设计”。\n6. 威胁模型修正正确：白名单不是沙箱、不防恶意第三方；pre-commit不是不可绕强制；仅分支保护的CI strict承诺强制。无CI的降级是明确能力上限，不是生产缺陷。\n\n四、评估证据使用警告\n- `designs/sdd-foundation-harness-review-v1.md`前文保留了后文已经撤回的诊断：L144仍说`--no-verify`有git记录；L241-260仍判7角色应折叠；L222仍批gates dict顺序不稳定，但L302-305已经撤回。不能直接复制其F3/缓存/绕过留痕结论。\n- README的“AI无法伪造/跳不了步”是强表述，现状仅对“主动调用CLI、未直接改状态”的协作模型成立；v4.1设计已正确收窄，这是一处文档与baseline边界未同步。\n下面第二部分给出15项具体问题与最小路线；均区分baseline局限和设计契约缺口，不冒称已执行红队或端到端验收。",
+    "timestamp": "2026-12-07T02:13:52.505Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609656659-arldym",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "只读审查结果：建议选以下8个代表。已检查 skills 一层、两个 marketplace 的 plugins 一层、相关子目录及 superpowers 已安装缓存；未执行任何脚本、未修改文件。限定范围内未定位名称为 `sdd-devkit` 的插件，也未在所查 skills/dev-god、两 marketplace plugins 的 Markdown中定位 `OpenSpec/AICoding/sdd-devkit` 文本；这只是受限检索结果，不是整台机器不存在的证明。\n\n归属边界：`C:/Users/ww0018204/.codebuddy/plugins/installed_plugins.json:76-82` 登记 `superpowers` 4.0.3；所查登记完整列表1-104不含 `hookify/requirements-driven-workflow/agent-team-agile-workflow`。后3项存在于 marketplace 源材料，不能宣称已安装、启用或执行成功；`codebuddy-plugins-official` 目录名同样不能代替官方功能文档和真实运行验证。\n\n1) **Harness：薄控制平面、阶段产物门禁**（提示词流程，不是运行器）。把 clarify/ground/verify 留在控制层，plan/generate 抽象派发；计划需存在、引用事实、声明 Verification，生成后核对改动范围。借鉴：SDD change 可配置 receiver，控制面只掌握输入基线、转换状态、验证契约。局限：Stage4 明说检查执行者报告而不是运行本身；只有 Markdown规则，没有发现该目录配套 runner，不能称机械强制。\n```58:76:C:/Users/ww0018204/.codebuddy/skills/harness/pipeline.md\nHand off to `--pipeline=<skill>:<topic>` ...\nPlan deliverable exists at a known path ...\nTests ... executed (receiver responsibility — harness checks the report, not the run)\n```\n\n2) **harness-engineering-pro：交付契约+独立评估+跨会话状态**（自包含方法论 Markdown；目录仅 SKILL.md/meta，无实现脚本）。具体机制：JSON feature list/pass-fail、progress/init建议、sprint contract先协商、需求描述不可改来降低门槛；分离 planner/builder/evaluator。借鉴：冻结验收条目；基线版本+证据状态，交付任务必须可验证/可逆。局限：文档要求每单元 commit+push（52-64）应受当前用户授权和Git安全策略覆盖；223-228又允许无测试时心理追踪，不能替代运行证据；294-297宣称 hooks确定性保证，但没有提供当前平台可运行配置，需实测。\n```146:160:C:/Users/ww0018204/.codebuddy/skills/harness-engineering-pro/SKILL.md\nFeature list (JSON preferred ...): ... pass/fail status.\nProgress file (`progress.md`) ...\nSetup script (`init.sh` / `setup.ps1`) ...\nThey negotiate via files (e.g., `sprint_contract.md`) ... before any code is written.\n```\n补充证据187：`Feature list is append-only ... NEVER remove or edit feature descriptions. Only change their pass/fail status.`\n\n3) **harness-design-patterns：协调者必须综合、按文件串行、组件门禁**（设计指南；示例代码块≠已部署脚本）。借鉴：research并行→synthesis独占→实现按文件集串行→独立verification；组件自带高价值场景质量规则，避免所有任务全局高开销。局限：Fork单层、Swarm扁平、frontmatter Stop转SubagentStop、全局/组件hook顺序都是材料中的 Claude Code 平台叙述，不能移植为 CodeBuddy事实。另 `11-hook-bracket.md:21,37`说context-usage输出token数，但41又打印 `%`，是明显示例计量单位错误；控制面指标必须显式unit。\n```42:47:C:/Users/ww0018204/.codebuddy/skills/harness-design-patterns/references/14-delegation-modes.md\nResearch（并行）...\nSynthesis（coordinator 独占，绝不委派）...\nImplementation（按文件集序列化）...\nVerification（并行）...\n```\n组件hook平台边界证据：`C:/Users/ww0018204/.codebuddy/skills/harness-design-patterns/references/12-scoped-hooks.md:9,43-45`。\n\n4) **harness-sdd-spec-helper：规范/YAML辅助器，注意同名混淆**（仅提示词+YAML示例）。解决语法纠错、片段生成、接口/数据/行为规范说明；借鉴：作为控制面文档/schema编写辅助，不当作状态执行器或验收引擎。局限：这里 Harness主要是 Harness CI/CD 产品的pipeline/orgIdentifier/projectIdentifier语法，不是 agent harness；没有 parser/schema validator脚本，示例还 `-DskipTests`，不能给SDD“验证完成”背书。\n```34:38:C:/Users/ww0018204/.codebuddy/skills/harness-sdd-spec-helper/SKILL.md\nHarness 流水线：CI/CD Pipeline、Stage、Step 定义\nSDD Spec：接口规范、数据模型、行为定义\nSkill 规范：SKILL.md 元信息、systemPrompt 编写、触发条件\n```\n实际YAML平台/跳测试见同文件45-49,65-67。\n\n5) **superpowers 4.0.3：真实初始化脚本+提示词验证纪律**（混合，已安装登记但未运行验证）。`hooks/hooks.json:3-9` SessionStart调用wrapper；`session-start.sh:17-18,42-49`读using-superpowers并输出additionalContext JSON。`verification-before-completion`则是提示词门禁：identify→run完整命令→读完整输出/退出码→据证据报告；requirements checklist不等于tests pass。借鉴：把流程加载和实际验收分层；把claim映射到新鲜证据，worker成功必须复核diff/需求。局限：此 SessionStart脚本只注入指导，不执行/强制项目测试；hooks.json使用 CLAUDE_PLUGIN_ROOT，Windows wrapper固定Git Bash位置，移植需适配，存在文件不证明当前hook已触发。\n```26:35:C:/Users/ww0018204/.codebuddy/plugins/cache/codebuddy-plugins-official/superpowers/4.0.3/skills/verification-before-completion/SKILL.md\nIDENTIFY: What command proves this claim?\nRUN: Execute the FULL command (fresh, complete)\nREAD: Full output, check exit code, count failures\nVERIFY: Does output confirm the claim?\nONLY THEN: Make the claim\n```\n脚本适配证据：`C:/Users/ww0018204/.codebuddy/plugins/cache/codebuddy-plugins-official/superpowers/4.0.3/hooks/run-hook.cmd:11`硬编码 `C:\\Program Files\\Git\\bin\\bash.exe`。\n\n6) **hookify：配置即规则、真实Python事件执行器**（可执行源码，不是只有流程提示）。Markdown frontmatter把event/condition/action表达成策略；hooks注册Pre/Post/Stop/UserPromptSubmit，执行Python；rule_engine聚合命中，block优先，Stop输出block/工具事件输出deny，warn只提示。借鉴：外置版本化规则、事件适配层、阻断/警告分离，把禁止越界和禁止假完成做成确定性策略。局限：pretooluse仅识别Bash/Edit/Write/MultiEdit（35-41）；异常和import失败都fail-open（17-24,53-62），不适合直接承担强制安全/交付关口；PostToolUse不能倒流阻止已发生操作；运行协议/事件名称须官方核验，未安装登记。\n```60:78:C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/hookify/core/rule_engine.py\nif blocking_rules:\nif hook_event == 'Stop': ... \"decision\": \"block\"\nelif hook_event in ['PreToolUse', 'PostToolUse']:\n... \"permissionDecision\": \"deny\"\n```\nfail-open证据：`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/hookify/hooks/pretooluse.py:53-62`；事件注册与python3/10秒timeout：同插件 `hooks/hooks.json:4-10,26-32`。\n\n7) **requirements-driven-workflow：轻量需求确认→生成→实现→评审**（命令Markdown+agent提示词，不是状态机实现）。先扫描仓库落到feature目录，需求评分≥90且显式用户批准才能实施；上下文随agent链传递。借鉴：仓库事实报告、批准事件与需求快照关联、实施禁止先于批准。局限：90分是LLM评估指标而非行为正确证据；无限澄清循环；`--skip-tests`和用户选择不测可直接完成，必须改成“未经验证/人工豁免”状态，不能进入SDD verified。\n```119:139:C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/requirements-driven-workflow/commands/requirements-pilot.md\nYou MUST stop here and wait for user approval ...\nOnly proceed if user responds ... affirmative response\n... requirements-generate ... requirements-code ... requirements-review ...\n```\n测试可跳过证据同文件149-169。\n\n8) **agent-team-agile-workflow：多角色+多人工批准点**（BMAD风格命令/agent编排提示词；没有此次所查目录中的执行脚本）。PO/Architect/SM/Dev/QA分工；PRD批准→架构批准→sprint批准，编号文档落feature目录；主协调者管理用户交互。借鉴：批准对象从泛泛“继续”升级为某版PRD/架构/计划；把审批记录和产物hash绑定，拒绝修改后旧审批仍有效。局限：多角色调用依赖Task/具体agent可用，评分和停止要求仍软约束；`--direct-dev/--skip-tests`能绕过环节，需策略权限/豁免审计；目录存在不证明已启用。\n```85:98:C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/agent-team-agile-workflow/commands/bmad-pilot.md\nProduct Requirements ... User Approval Gate #1 ...\nSystem Architecture ... User Approval Gate #2 ...\n... approval gate for sprint planning before development.\n```\n\n**供当前SDD控制平面收敛的设计结论**：① Spec/验收条目冻结基线，而不是追逐LLM自评分；② 阶段产物契约+显式人工审批+变更后失效；③ coordinator综合并掌握状态，worker只产生证据/候选产物；④ 执行层真实采集命令、exit code、时间、代码基线、日志路径，验证层独立决定verified；⑤ policy适配器把warn/block/异常fail策略明确化，强关口不能默认fail-open；⑥ 角色/workflow提示词、hooks可执行源码、平台已验证接入三层分别登记，绝不混称“已支持”。",
+    "timestamp": "2026-12-07T02:14:16.659Z",
+    "read": true
+  },
+  {
+    "id": "crash-recovery-1796609664216-c904es",
+    "from": "team-lead",
+    "to": "team-lead",
+    "type": "message",
+    "content": "<system_reminder> The previous run of this conversation was interrupted: the CodeBuddy extension host terminated unexpectedly, so the in-flight task, its pending tool calls and any team members were stopped. Before continuing, verify what was actually produced (files on disk / member messages), then re-run or reassign whatever is still missing instead of assuming the previous work completed. </system_reminder>",
+    "timestamp": "2026-12-07T02:14:24.216Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609701024-ib74ew",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "参考审查完成（只读、very thorough）。最重要结论：`my-openspec` 不是一份“已可运行”的同类产品。必须分三层：①当前工作树 4 个 Markdown：AIHub 0.2 待批准设计；②Git 索引中可读取的 closure CLI、AGENTS、skills、CI 和测试，工作树均已删除；③索引中的 Work Contract/控制面文档为历史/另案设计。当前 `master` 无提交，不能固定可复现 HEAD；没有运行任何 closure/业务测试，没有修改/恢复文件。通过经批准的只读 `git status --short`、`git ls-files`、`git show :路径` 核查，原 closure 文件均 `AD`。下文标【索引】的行号属于 Git stage-0 内容，不是当前工作树存在的文件。\n\n一、位置与真实实现边界\n- 当前设计：`D:/new_workspace/agent-search/my-openspec/docs/ai-coding-assistant/design.md`，可行性 `.../feasibility.md`，计划 `.../docs/superpowers/plans/2026-12-05-ai-coding-assistant.md`，原始需求 `.../AI开发助手-产品需求提示词.md`。\n```3:3:D:/new_workspace/agent-search/my-openspec/docs/ai-coding-assistant/design.md\n版本：0.2…状态：开工评审基线，待批准…是拟实现行为的唯一规格；不是已实现功能、产品验收报告或开工授权。\n```\n```23:27:D:/new_workspace/agent-search/my-openspec/docs/ai-coding-assistant/feasibility.md\n当前 my-openspec 的 closure 入口只在 Git 索引，工作区缺少脚本，未运行原生 ready…历史个人知识库三仓任务，不是 AIHub 的开工判定。\n```\n- 【索引】规则 `AGENTS.md`；技能 `skills/my-openspec-{design,implement,verify}/SKILL.md`；配置 `.closure/workspace.yaml`、`.closure/features/personal-knowledge-base/acceptance.yaml`；执行 `bin/closure.mjs`→`src/cli.mjs`→`src/project.mjs`/`src/evidence.mjs`；工程 CI `.github/workflows/ci.yml`；消费者样例 `examples/consumer-ci.yml`；行为测试 `tests/{project,evidence,lifecycle,cancellation,paths,cli}.test.mjs`。\n- 不存在工作树 `.codebuddy`/`.agents`/`.claude`，未发现可用项目 hook；README【索引】163 明确 skills 是软指导、不保证宿主触发、不实现 OMP hook 拦截。\n- AIHub 计划 `:5` 全部 HOLD；`:42-46` PEX-01..04 完成后才开首片，未来实现位置不是本工作区。不要把计划列出的函数和测试名误报为源码实现。\n\n二、可借鉴的模式（及声明式/确定性区别）\n1. OpenSpec 是需求事实源，映射/上下文只是派生物。\n```10:15:D:/new_workspace/agent-search/my-openspec/AGENTS.md\n需求原文/场景在 OpenSpec；acceptance.yaml 仅映射，不复制需求…设计与实施读取同版本上下文…先确定契约…worker 携带需求/场景/契约/范围，不回灌完整历史。\n```\n【索引】这是声明约束；确定性部分是 `src/project.mjs:392-411` 检查 source 文件存在、anchor 子串存在，`:528-635` 验证 ID、引用、需求→场景→任务→检查覆盖与 DAG。它不判断语义正确、契约是否一致、不证明所选需求完整。\nAIHub 拟改为 `SourceRef {path,anchor,revision,digest}`、已批准提交可重建、原始字节 SHA256，并显式区分草案/历史/撤销/当前（design `:76-82`）。非常值得借鉴，但尚未实现。\n\n2. 跨仓契约先行 + 职责影响矩阵，避免为“凑齐三仓”造改动。\n【索引】design skill `:9-12` 要先走真实调用链，shared design 写字段/空值/作用域/权限/错误/来源语义及三仓影响矩阵，无需改的仓库明确不改；implement skill `:10-13` 一文件一负责人，独立切片才并行，不擅自改模型/排序/缓存/重试。均是软约束；closure 任务 schema 没有专门 contracts/owner 字段，ready 没有自动检查共享写入冲突或接口字节一致。\nAIHub 拟记录 `unchanged|changed|none`，`owner,producer,consumers,currentRef,targetRef,candidatePath,compatibility,caseIds`，区分运行当前/批准目标/候选实际契约，登记时核验目标 digest（design `:80`）；按可观察行为而非机械前后端拆分（`:86-88`）。可借鉴契约模型，不照搬线性单仓执行。\n\n3. 需求验收映射是开工条件，不是通过证据。\n```532:537:D:/new_workspace/agent-search/my-openspec/src/project.mjs\nfor (const kind of ['requirements', 'scenarios', 'tasks', 'checks'])…\nif (collections[kind].length === 0) add('EMPTY_ACCEPTANCE', …import does not establish business readiness…);\n```\n【索引】`:560-635` 要 source、显式 required、task scope、有效依赖、必需场景 required check；import 不复制需求/不从任务勾选推导完成。\n```1:7:D:/new_workspace/agent-search/my-openspec/.closure/features/personal-knowledge-base/acceptance.yaml\n# NOT READY: map real OpenSpec references, tasks and reviewed checks before verification.\nversion: 1\nrequirements: []\nscenarios: []\ntasks: []\nchecks: []\nblockers: []\n```\n因此实际个人知识库接入尚未具备业务 ready；不是“三仓已闭环”。AIHub design `:183,208` 进一步区分 PLANNED/PRESENT/PASSED_CURRENT，允许先登记真实验法再补未来用例，不为开工伪装测试通过。\n\n4. 源码组合身份 + 当前证据失效，而非三个独立绿勾。\n【索引】`src/evidence.mjs:132-140` 取得每仓 HEAD 和 tracked/nonignored untracked；`:158-216` 内容 hash 包含 dirty/deleted、配置、验收、上下文、环境描述、runtime/process.env。`:432-443` 检查前后/最终 fingerprint 变动→STALE；`:262-269` 收据同 feature/check/fingerprint 且时效有效；每 check 只保存当前收据，后失败不会找旧 PASS（`:413,436-460`）。review 同输入失效（`:465-481`），close 再算当前 fingerprint（`:510-534`）。\n但没有要求分支名相等、特定目标分支/远端版本矩阵，也没有 candidate/attempt 审批身份。内容组合比“同名分支”更可靠；基础架构应明确区分设计版本、各仓候选 SHA、部署版本、运行身份，不能声称已有分支一致性门禁。\n局限：全仓+绝对路径+OS/env 指纹保守但非便携，无关文件/环境变量变更可让所有证据失效；忽略文件默认不算，需显式 source/environment（README【索引】`:131-137`）。AIHub design `:81` 拟用有效输入 planRevision 排除无关控制提交等，候选绑定 attempt/base/start/target（`:146-149`），尚无实现。\n\n5. 证据门禁不能只依赖退出码，运行环境文件不是部署身份。\n```384:390:D:/new_workspace/agent-search/my-openspec/src/evidence.mjs\nif (killError) …BLOCKED;\nif (termination) …FAIL/BLOCKED;\nif (outcome.spawnError) …BLOCKED;\nif (outcome.exitCode !== 0) …FAIL;\nreturn { ...base, status: PASS };\n```\n【索引】真实执行 shell-safe argv、日志、超时/取消、当前指纹已实现；但自动 PASS 就是进程 0，不解析 JUnit、不拒绝零测试/跳过/断言回声、不采集实际构建/样本/角色，也不强制至少一条集成检查。`prerequisites :247-259` 只核环境描述存在/非空+maxAge。真实场景正确性与部署版本核验完全依赖受信项目检查脚本。\nAIHub design `:181-206` 则拟引入 expectedCases+JUnit、runId/checkSeq、原件 digest、RunObservation 的实际 build/sourceCommit/sample/role；最新 accepted failure/running/block/过期都不回退旧绿；最终候选重跑完整链。该协议值得作为验收目标，不能借其描述掩盖 closure 当前边界。\n\n6. 独立评审和受保护 CI 必须分层。\n【索引】review 只要求 actor/notes/verdict，写本地 fingerprint 收据（`src/evidence.mjs:465-481`），不认证身份/独立性，不验证评审实际发生。skills/AGENTS 自己承认该限制。\n```1:4:D:/new_workspace/agent-search/my-openspec/examples/consumer-ci.yml\ncaller prepares…trusted workspace configuration…intended repo revisions.\npre-provisioned isolated self-hosted runner.\nDo not expose…untrusted forks. Make this job a required check.\n```\n【索引】`:29-36` doctor→ready→verify --refresh→close，不自动制造 --approve。工程 `.github/workflows/ci.yml:7-17` 只跑 Ubuntu/Windows npm test，不是三仓消费者合入门禁；sample 未部署/未设 required check，不自动 checkout 版本或配置保护。可借鉴“本地辅助闭环 vs 正式合入认证”的明确边界。\n\n7. 交接是重建当前任务，不重放聊天。\n【索引】`src/project.mjs:641-653` designFingerprint 对规格/配置/验收原文 hash，仅归一化 OpenSpec task checkbox；`:655-685` task context 筛选当前任务+递归依赖、相关需求/场景/范围，返回原文件路径和指纹。CLI `src/cli.mjs:109-112` expect-fingerprint 不符返回 STALE_CONTEXT。实现了显式过期检查，不保证 agent 调用/读到全部必需限定；files 仍可包含所有 sourceFiles，并非 token 预算任务包。\nAIHub design `:90-92,142` 拟按任务投影必需事实/约束/验法/选中 Skill；超量阻塞不静默裁剪，不注入撤销技能；新检出缺原件只能显示历史并给重跑入口，不复活 PASS。48KiB 是产品选值，不应写死基础层。\n\n8. 跨仓归档可恢复，不宣称原子提交/发布。\n【索引】`src/evidence.mjs:535-548` 先写已批准 closure，逐仓 native archive，保存 postArchiveFingerprint 和部分结果；失败 ARCHIVE_INCOMPLETE；`src/project.mjs:688+` 实际 native 操作。README `:141-143` 明确三仓无天然原子归档、提交或发布。AIHub 新设计反而不接管 OpenSpec 生命周期、不移动 specs（design `:18,214`）。两代语义冲突时不可混用：closure close --archive 会改原生规格，AIHub archive 仅冻结自有记录。\n\n三、不可硬编码到 foundation 的项目假设\n- `.closure/workspace.yaml:3-24` 的 ui/backend/algorithm 三别名、兄弟目录、personal-knowledge-base/add-personal-knowledge-base、context-store 名称、算法仓文档，是示例实例；closure README 3 本身称支持任意仓数。抽象 repo/component/consumer/integration，不绑定 Vue/Java/Python 或三仓。\n- AIHub 的单仓/单写入人/单主机/顺序片、Node>=22、两套 Node 模板、OMP+Copilot、7 命令（design `:16-20,109`）是 V1 产品边界，不是架构必然。\n- 48KiB 包、24h 集成时效、JUnit profile、Docker Compose 优先、固定 PEX/SC 编号为项目政策；基础层应参数化并验证而非复制。\n- Admin 不代表普通所有者、异步受理不代表终态/索引/真实召回、算法不拥有个人库业务等历史教训只应作为领域验收实例，不能变成所有项目的内置业务规则。\n- Work Contract 复用、历史文档/试点与外部目录不是当前可运行能力保证；AIHub feasibility `:93-98` PEX 全部 NOT_RUN/BLOCKED，推广和双宿主真接续未证实。\n\n四、验证强度限制\n已读索引中的源码和测试定义，未执行测试。`tests/lifecycle.test.mjs:19-60` 用临时三 Git/OpenSpec 仓、behavior.json 和 Node 读布尔断言验证 closure，是真实工具/进程行为，不是 Agent Search UI→Backend→Algorithm 的实际部署业务 E2E；不可把该 test 名称当真实三端联调 PASS。缺 HEAD、工作树脚本删除、空业务验收、尚无受保护消费者 CI，均限制“已实现可交付”的结论。\n\n建议给 foundation 审查用的优先检查清单：权威源/派生映射是否分离；行为场景/反例是否完整；契约 owner 与 producer/consumer 是否唯一；计划版本/候选组合/实际部署/运行是否分开绑定；最新失败是否压旧绿；证据与审批是否同步失效；任务包超量是否显式阻塞；新检出是否说明缺原件；本地声明与受保护 CI 是否明确分层。以上不需要移植整套 skills/角色/命令。",
+    "timestamp": "2026-12-07T02:15:01.024Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609711496-vic1iu",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "第二部分A：具体问题1–8（静态审计，未运行带写入副作用的CLI）。分类：B=冻结baseline的真实局限，D=权威设计尚待补齐/内部矛盾；没有把未实现Node模块当生产故障。\n\n1.【D/P0】四态回修未贯穿可编码契约，n/a与scope无法表达。\n现有设计有n/a政策，但§8仍定义三态Verdict，GateId不含scope；§10只有9门禁，§4.6却以clarify-scope为n/a示例；实现人员无法仅依唯一类型表达该格。目录/里程碑亦残留三态。最小：唯一Verdict/GateId/阶段×gate策略表，同步类型、矩阵、测试。\n```238:251:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ntype Verdict = \"pass\" | \"fail\" | \"skipped\" | \"n/a\";\n... clarify 无代码改动 → scope ... n/a 只能由 policy ...\n```\n```384:387:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nexport type GateId = \"context\"|\"dor\"|\"design\"|\"tasks\"|\"build\"|\"test\"|\"review\"|\"verify\"|\"rtm\";\nexport type Verdict = \"pass\" | \"fail\" | \"skipped\";\n```\n\n2.【D/P0】CheckSpec命令表示不可正确执行自己的curl示例。\n无shell是对的，但“按空格切argv”会拆碎引号内JSON/含空格正则；curl示例写/tmp/r.json，还违反已定义的-o目标限evidence目录。不是缺无shell设计，而是序列化/参数契约冲突。最小：`exec:string, argv:string[]`而非拼接cmd，示例输出仓内evidence，Windows npm.cmd另定义启动策略。\n```463:468:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ncmd: curl -s -o /tmp/r.json -w \"%{http_code}\" -X POST http://localhost:3000/api/login -d '{\"u\":\"a\",\"p\":\"bad\"}'\n```\n```475:483:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ncmd: string; // 单条命令，按空格切 argv，不经 shell\n```\n```132:139:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ncurl ... -o（目标路径必须在 evidence/ 内）\n... spawn(exec, argv, {shell:false, timeout, cwd})\n```\n\n3.【B+D/P0】归档门禁位置错误，缺明确终态放行规则。\nbaseline把rtm映射archived，但advance到了archived就立即拒绝任何推进，verify只查verify；于是verify→archived不强制rtm。v4.1确有G8“四列闭合”规格，但没有规定在哪条transition必须跑G8/全历史gate；不宜假设G8自动覆盖归档。最小：显式transition requirements，verify→archived要求verify+rtm+证据新鲜度，终态status=done。\n```12:20:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\n\"verify\": \"verify\",\n\"archived\": \"rtm\",\n```\n```107:125:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\nif stage == \"archived\": return {\"ok\": False, ...}\ngate = STAGE_GATES[stage]\n... state[\"stage\"] = nxt\n```\n```617:620:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nG7 verify ...\nG8 rtm ... 需求↔任务↔证据↔D1–D5 四列闭合\n```\n\n4.【B+D/P0】回退可以前跳，旧门禁不作废；目标回退规则仍不足。\nbaseline rollback只验证目标在STAGES，直接改stage并加override，不检锁、不限制后退、不清后续通过状态/hash。v4.1有M5“作废清单”计划，不能说未设计恢复；但正文未给下游依赖失效算法，v3精确规则被标为不得作实施依据。最小：只允许祖先阶段，计算受影响gate/task/evidence，原子落事件并状态置stale；显式dry-run。\n```112:123:d:/new_workspace/aicoding-sdd-foundation/scripts/sdd.py\nif args.to not in STAGES: ...\nstate[\"stage\"] = args.to\nstate[\"status\"] = \"in_progress\"\n... save_state(root, state)\n```\n```728:730:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nM5 收尾 | rollback 作废清单、失败升级、并行 ≤3、handoff 七段\n```\n\n5.【B/P0，D有方向】驱动推进和CLI推进权限不一致。\nCLI先检查lock owner与enforce_context_digest；drive直接调用lib.advance绕过两者，`--owner`解析后根本不用。这是真实baseline两套推进路径，不是泛称“没有状态机”。v4.1宣称唯一advance入口但仍需把所有权限放核心而非CLI。\n```92:105:d:/new_workspace/aicoding-sdd-foundation/scripts/sdd.py\nif state.get(\"lock\") and state[\"lock\"][\"owner\"] != args.owner: ...\nif cfg.get(\"enforce_context_digest\", True): ... check_digest ...\nres = advance(root, state)\n```\n```49:49:d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py\nap.add_argument(\"--owner\", default=\"drive\")\n```\n```100:110:d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py\nstate = load_state(root)\n... res = advance(root, state)\n```\n\n6.【B/P0，D已承认】四处fail-open及CI守卫假成功。\ndrive缺gate/guard返回0；scope非git/无白名单输出passed=true且exit0。check-only只跑当前action的出口gate（不跑全部门禁/guard/context），缺6门禁时可exit0，不能当全链CI结果。注意普通drive随后advance可能仍拒绝，不能说“缺脚本必然成功推进”；假成功在check-only明确成立。\n```28:40:d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py\n门禁脚本缺失 ... return EXIT_OK\nrun_guard ... if not script.exists(): return EXIT_OK\n```\n```71:75:d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py\nif args.check_only:\n    gate = action.get(\"exit\", {}).get(\"gate\")\n    rc = run_gate(root, gate)\n    sys.exit(EXIT_OK if rc == 0 else EXIT_GATE_FAIL)\n```\n```86:98:d:/new_workspace/aicoding-sdd-foundation/scripts/gates/gate_scope.py\n非 git ... passed: True, skipped: True ... exit(EXIT_OK)\n未声明白名单 ... passed: True, skipped: True ... exit(EXIT_OK)\n```\n设计已在v4.1 L253–258列全四处，修正须纳M0 fixture，不能当新增未识别需求。\n\n7.【B+D/P0】单写者是约定，不是当前防伪；新ledger也未设计多文件原子恢复。\nbaseline load_state直接json.loads，任意手改passed/stage没有检测；record_gate载入-写回可丢更新，state原子但gate记录另一次非原子写。v4.1已设计ledger/tamper/锁，但“原子写state+追加ledger”是两个文件步骤，中断任一处可能被误判tamper；未定义journal提交顺序/重放校验链/截断尾行恢复。最小：区分合作AI与恶意篡改，统一写入口+互斥锁，append durable event→重放/原子state快照；构造两个写点之间crash fixture。\n```61:75:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\nreturn json.loads(p.read_text(encoding=\"utf-8\"))\n... os.replace(tmp, p)\n```\n```78:90:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\nstate = load_state(root)\n... save_state(root, state)\n... gate.json.write_text(...)\n```\n```191:193:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n写入 = 原子写 ... + 追加一条 ledger 事件\nAI 手改 state → ledger 断裂 / hash 不符 → ... TAMPERED\n```\n\n8.【B+D/P1】单卡调度不等于阶段内任务执行完；依赖/blocked错误被解释为完成。\n_pick_task只选doing/todo，无DAG；不存在todo/doing时（卡全blocked或任务文件缺失）compute_next写“所有任务卡已完成”；drive完成一个implement动作就advance阶段。v4.1有无重叠并行、Wave整体不推进设计，任务运行态也有，但未指定task完成与stage advance分离的状态转移。最小：task done需该卡证据checks通过，blocked不得晋级；stage build仅全任务done可推进；DAG循环/缺失依赖/范围重叠fixture。\n```112:120:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/nextaction.py\n优先 doing，其次第一个 todo。\n... return None, None\n```\n```138:150:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/nextaction.py\ncards = ... if tasks_p.exists() else {}\nif tid is None:\n    action_type: advance\n    goal: 所有任务卡已完成，推进到测试阶段\n```\n```106:110:d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py\nres = advance(root, state)\n```\n",
+    "timestamp": "2026-12-07T02:15:11.496Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609771510-v9ux3e",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "第二部分B：问题9–15 + 最小路线。\n\n9.【B+D/P1】上下文门禁仅检查占位符，不证明四段非空/新鲜。\n现有两区保留机制是真的，但删除MANUAL所有正文/四标题可让manual_is_empty返回[]，check_digest仍通过；GENERATED仅检测边界marker，不核对当前state/产物。v4.1规定两区完整与可信度，但同时S层“未标默认推断”与G0“无可信度缺失”冲突；需规定补默认还是拒绝。最小：必需4个标题+每段≥1有效条目；GENERATED sourceHashes；事实附证据指针；未标可信度统一政策。\n```88:97:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/context.py\nfor sec in re.split(...):\n    if not head: continue\n    if \"（待填\" in sec: empty.append(...)\nreturn empty\n```\n```243:253:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/context.py\nGENERATED 区完整 ... marker in t\nMANUAL 区完整 ... marker in t\nempty = manual_is_empty(mtext)\nok: not empty\n```\n```199:200:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n未标默认按 [推断]\n```\n```610:610:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nG0 ... MANUAL 四段已填 + 无可信度缺失\n```\n\n10.【B+D/P1】“四列RTM”现实现只有需求↔任务，目标新四列还缺关系模型。\nparse_tasks只返回task→FR，find_gaps不读代码/测试/证据/决策。v4.1目标已经明确改为需求↔任务↔证据↔D1–D5，但TaskCard仅sourceReq与evidenceDir，没有decisionRefs，DecisionRecord也没有关联实体；如何闭合、未触发D3/D5是否成孤儿未定义。最小：关联schema+每种孤儿/未触发/n-a政策，不依散文猜关系。\n```27:56:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/rtm.py\nparse_tasks ... {任务ID: 来源FR-ID}\nfind_gaps ... 检查孤儿需求/孤儿任务\n```\n```446:448:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nDecisionRecord { choice; at; by; note? }\n```\n```553:564:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nTaskCard ... sourceReq ... checks ... evidenceDir\n```\n\n11.【D/P1】L0/L1与5分钟接入是目标，但当前权威正文没有精确层级策略。\nv4.1仅定义Level枚举、doctor模块与M1 L0+L1，没有level→gate矩阵/自动升级信号/精简任务卡schema；精确规则只在禁止作为依据的v3 L36–72。实际CLI从clarify全链启动无level，不能说渐进设计“全不存在”，而是历史有、当前唯一源未迁入。最小：把仍认可的3层矩阵与doctor规则迁入v4.2，明确L0不需DoR等、小需求不适用。\n```415:415:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ntype Level = \"L0\" | \"L1\" | \"L2\";\n```\n```725:726:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nM1 ... doctor（L0+L1）... 真人5分钟接入\n```\n```61:72:d:/new_workspace/aicoding-sdd-foundation/designs/archive/03-design-v3.md\nL0 scope / L1 scope+context / L2 全部 ... 自动升级/降级\n```\n\n12.【B+D/P1】配置通用性没有贯穿路径/命令/运行时契约。\n实际load_config读取paths，但STAGE_RULES输出、action inputs、templates、handoff等硬编码默认路径；改config只影响部分读取，下一步仍指错产物。baseline commands/build/test/threshold完全没接执行门禁（明确待M1）；跨平台入口也统一py -3是Windows习惯。v4.1说paths唯一出口，却配置Config严格要求四个Node式命令、verify固定/health/端点，对库/CLI/离线工具没n/a映射。最小：所有路径由resolver投影到动作包；按stack/artifactKind能力命令；web/non-web verify政策；Windows/Linuxfixture。\n```27:27:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/nextaction.py\noutput: .sdd/00-requirements.md\n```\n```139:164:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/nextaction.py\ntasks_p = root / cfg[\"paths\"][\"tasks\"]\n... inputs ref: .sdd/04-tasks.md ... .sdd/01-design.md\n```\n```570:572:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ncommands: Record<\"typecheck\"|\"lint\"|\"test\"|\"build\", string>\n```\n```617:617:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nverify ... /health + 关键端点响应体\n```\n\n13.【B+D/P1】scope只信可改动作包，不绑定当前卡；git命令失败/特殊路径可误判。\n当前guard从next-action.json读allow（非重新计算），不校验state/task/hash或write_deny；动作包过期仍可用，STATE_FILES包括state.json所以状态改动直接过滤。git diff/ls-files若返回非0只是不加入结果，最终仍比对部分集合；不使用-z，含非ASCII/特殊字符路径可能被git引用编码，与glob不匹配。v4.1已有writeAllow/writeDeny和新版policy设计，但没有覆盖这个授权来源与特殊路径口径。最小：guard实时derive当前卡范围+deny优先；命令任一失败skipped/fail；`--name-only -z`解析；包含重命名两端、中文/空格、action tamper红队。\n```49:68:d:/new_workspace/aicoding-sdd-foundation/scripts/gates/gate_scope.py\n... if d.returncode == 0: files.update(...splitlines())\n... if s.returncode == 0 ...\n... if u.returncode == 0 ...\nreturn sorted(...)\n```\n```77:83:d:/new_workspace/aicoding-sdd-foundation/scripts/gates/gate_scope.py\naction = json.loads(action_p.read_text(...))\nallow = ... action.get(\"constraints\", {}).get(\"write_allow\")\n```\n```92:101:d:/new_workspace/aicoding-sdd-foundation/scripts/gates/gate_scope.py\nchanged = [c for c in changed if not is_state_file(c)]\n... out_of_scope = ... allow pats\n```\n\n14.【D/P1】证据版本绑定和幂等确有方向，但红态可信来源/副作用恢复没有闭环数据契约。\nG5只写“红态记录存在/绿态存在”；manifest仅pass+gitHead/file/check hashes，没有红态基线版本/执行者/真实命令结果链，单存日志存在仍可伪造。外部幂等配置在正文引用idempotentHosts，Config.checks类型/示例没有该字段，也没有idempotency key/query/action outcome结构。最小：Red/Green outcome均由runner产生且绑定baseline/worktree/check版本；副作用journal预登记requestKey→execute→readback→commit；恢复fixture覆盖执行成功但回执落盘前中断。不要把“红→绿唯一硬解”误当已证明充分。\n```194:201:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nmanifest ... gitHead/fileHashes/checkHashes ... verdict:pass\n... config.checks.idempotentHosts ... 恢复先查状态\n```\n```573:579:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nchecks: { allowedExecutables; gitAllowedSubcommands; curl; envAllow; maxOutputBytes }\n```\n```615:615:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nG5 ... 红态记录存在（改前失败）/绿态存在\n```\n\n15.【B+D/P1】低摩擦接入可能覆盖用户规则；目标零污染承诺与六工具壳冲突。\nbaseline adapt all直接write_text覆盖AGENTS/CLAUDE/Copilot/Cursor/Gemini/Windsurf，既无已有内容合并/备份/确认，也不保证仅claude时AGENTS存在。v4.1§1称除AGENTS+.sdd零污染，§7/§16又要求六工具适配壳；须明确是可选用户授权额外文件，不应整体重写现有discipline。最小：默认只AGENTS受管理区块，工具壳opt-in，保留既有内容，重复运行幂等，卸载只移除本工具区块。\n```65:85:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/adapters.py\nput ... p.write_text(content, encoding=\"utf-8\")\n... put(\"AGENTS.md\", content)\n... put(\"CLAUDE.md\", ...)\n... put(\".github/copilot-instructions.md\", ...)\n```\n```18:18:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n除 AGENTS.md 与 .sdd/ 外零污染用户项目结构\n```\n```728:728:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nM3 ... adapt 六壳\n```\n\n最小落地路线（建议设计先对齐，不盲目写满全部模块）：\nA. v4.2只修契约：四态+GateId+stage/level矩阵、归档/回退政策、exec/argv、RTM关系、D5例外授权范围/有效期与不能豁免项；同步示例与唯一来源，README显著区分baseline和目标。Python继续冻结，别两套长期维护。\nB. Node M0做薄内核：严格schema/版本迁移→统一read-only action→唯一advance（锁、context、stale、stage同一入口）→durable ledger与crash recovery→四态policy。用baseline“拒绝推进”等正确退出语义作fixture，fail-open退出0是明确需翻转的负fixture，不能把它当黄金行为照搬。\nC. M1先交可用L0：init/go/board+实时scope+可选不覆盖的hook/adapt；在Windows与Linux、已有项目规则上真人5分钟实测；未装CI常驻“建议模式”。无CLI环节跑全链也能得到守卫价值。\nD. M2围绕一张真实任务卡闭环：CheckSpec runner（argv/timeout/output/env/cwd）→断言冻结/amend→受控red/green证据manifest→task done/stage done→RTM→严格CI。优先测试中文路径、缺脚本、篡改动作包/状态、断言变化、旧证据/回退、两写点间中断等具体负例。\nE. 最后补独立裁判与自动升级/并行；裁判先注入缺陷评测召回率，不达标只抽样提示；团队默认关；外部副作用必须先具备request-key/readback恢复，非web场景不硬套/health。\n\n评审限度：读完当前2份设计、12个脚本、4模板、配置、README以及相关历史精确政策；只执行只读目录/Git命令，未执行会生成.sdd的CLI，未宣称构建/红队通过。",
+    "timestamp": "2026-12-07T02:16:11.510Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609801589-hbo7fy",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "中断恢复核对：此前完整参考审查的 `send_message` 已返回成功，但请核对收件，不假定扩展中断后一定保留。我的任务没有生成/修改任何磁盘文件，交付仅消息。核心结果仍是：参考仓工作树只剩 AIHub 待批准设计；closure 代码/规则/skills 为 Git 索引可读、工作树删除（AD），master 无 commit；空个人知识库 acceptance 尚不 ready。索引实现验证 source/anchor/覆盖/DAG、全仓 fingerprint、当前收据/评审失效和可恢复归档，但自动 PASS 仅 exitCode 0、不解析 JUnit/实际构建/角色/样本，真实跨端由检查脚本负责；工程 CI 不是消费者受保护合入门禁。完整消息如丢失可立即重发。另收到 skills-review 的平台边界提醒：Claude hook frontmatter/CLAUDE_PLUGIN_ROOT/Git Bash wrapper 不能当 CodeBuddy 支持证据；与参考 README:163 的软 skill 边界一致。",
+    "timestamp": "2026-12-07T02:16:41.589Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609818077-tkpjqh",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "恢复后已核对会话记录：此前三条 send_message 均有成功回执，交付包括15项问题与script证据，没有产生文件。现在按你的新疑点补充freeze/config、gitHead与运行时提交、预算API/ledger事务证据，不重复全文。",
+    "timestamp": "2026-12-07T02:16:58.077Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609843687-y4rpde",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "中断后核对：我此前完整8项审查的 `send_message` 已返回 `Message sent to team-lead's inbox`，只读任务没有产生文件。关键结论仍是提示词流程≠执行器≠宿主已验证支持；hookify异常fail-open，superpowers初始化只注入指导且含CLAUDE_PLUGIN_ROOT/Git Bash适配边界，marketplace 3个workflow/hook案例不在安装登记。请核对是否收到摘要“八个代表的机制局限证据及SDD借鉴”；若收件缺失，我可以完整重发。reference-review补充的 my-openspec软指导/不实现OMP拦截与此结论一致。",
+    "timestamp": "2026-12-07T02:17:23.687Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609863020-ktvaha",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "补充你的指定疑点（已恢复核验：12个脚本仍在，Git只见`.codebuddy/`未跟踪；前次结果均有消息成功回执，无新增文件）。以下不重复架构摘要，供你替换/合并原15项，而非再堆15项。\n\nA. 当前hash能力的真实上限：只锁门禁显式提交的产物，不锁业务代码/测试/config。\n```78:90:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\n\"files\": {str(f): sha256_file(root / f) for f in files if (root / f).exists()},\nstate[\"gates\"][gate] = rec\nsave_state(root, state)\n```\n```94:104:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\nfor gate, rec in state.get(\"gates\", {}).items():\n    for rel, digest in (rec.get(\"files\") or {}).items():\n        ... 删除/sha256不等时 stale.append(...)\n```\n真实调用：`gate_dor.py:59`只传`[requirements]`；`gate_rtm.py:30`只传`[req_rel, task_rel]`；`gate_scope.py:111`传`[]`。因此scope PASS本身无变更集合hash；业务代码变了不会仅因这些记录而stale。`verify_hashes`也检查失败gate的文件、不只passed gate（函数注释说“通过后”但遍历未筛passed），可能被失败旧记录阻塞。这是baseline真局限，v4.1代码/断言manifest已设计补强，不能说目标没有版本绑定。\n\nB. freeze检查块≠freeze有效验收语义（设计待实现缺口）。\n```392:395:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nfreezeChecks(root, tasks: TaskCard[]) // tasks 门禁通过时\nverifyChecks(root) // build/test 前\namendCheck(root, {taskId, reason})\n```\n```433:438:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nartifactHashes ...\ncheckHashes: Record<string, string>; // taskId:idx\ncodeHash: string; // gitHead + 改动文件 hash 汇总\n```\n```613:615:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\ntasks通过即冻结checks.lock\nbuild ... checks.lock 未变 + 证据版本一致\ntest ... 红态记录存在/绿态存在\n```\n可核验反例：check始终`npm test`不变，实现者改`package.json`测试脚本、删/弱化测试函数或改runner配置，然后重新跑得到绑定新codeHash的pass；冻结check文本不阻止此变化，codeHash只证明“测过此版本”，不证明“验收口径未变”。设计目前缺“受保护验收实现/测试文件/命令解析配置清单”，也未规定configHash进入cache三元组。最小：冻结验收依赖闭包（checks+受保护测试/fixture+命令配置），业务新增测试可写，既有验收删弱必须amend；不要笼统禁止实现期新增任何测试。\n\nC. `.sdd/`提交与严格gitHead绑定有自致失效循环（设计政策待定，不是已实现bug）。\n```18:18:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n全部状态落在项目内 .sdd/（进 git，可 diff 可 review）\n```\n```194:199:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nmanifest记录gitHead/fileHashes/checkHashes；三者任一不符 → stale = fail\n```\n```715:715:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n任一不符 → stale = fail\n```\n流程反例：HEAD=A生成manifest→提交`.sdd`证据后HEAD=B→CI读manifest(A)判stale；在B重跑再提交证据→HEAD=C又stale。不是泛指所有commit都会错，而是“把证据提交到同一repo且按当前HEAD严格相等”缺稳定语义。建议运行身份以受验代码tree/contentHash为权威，排除工具运行态，gitHead只来源metadata；或者明确验收结果是独立CI artifact，不随结果提交自身gitHead。还需避免state/ledger时间戳使普通提交持续dirty。\n\nD. state+ledger两步不能仅靠单文件rename保证事务；baseline亦有两文件窗口。\n```68:75:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\nmkstemp ... json.dump ... os.replace(tmp, p)\n```\n```87:90:d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py\nsave_state(root, state)\n(root / \".sdd\" / \"gates\" / f\"{gate}.json\").write_text(...)\n```\nbaseline state已更新但gate.json未写完的中断会分叉（advance用state，因此不是必然拒绝）；两进程load-modify-save也可最后写者覆盖，字段lock不提供原子互斥。\n```191:193:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nstate原子写 + 追加ledger事件；ledger断裂/hash不符报TAMPERED\n```\n目标确有事件账本/恢复方向，但无write-ahead顺序/seq前后置校验/尾行截断/重放规则；正常Ctrl-C可能与手改状态无法区分。补journal-first+可重放snapshot、幂等eventId、受控crash测试，不要把“tmp+rename”当多文件事务。\n\nE. 宿主token/cache预算字段不是观测API（设计未闭环）。\n```110:110:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nmaxTokensPerTask（config配，默认120k）\n```\n```503:503:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\nbudget ... maxTokens ... cacheHitRate: number | null\n```\n```604:604:d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md\n缓存命中率取action.budget.cacheHitRate（命中token ÷ 总token）\n```\n未给宿主usage/cache回执schema、provider适配或传入API；跨工具只“读MD/跑命令”不能观测宿主内部token，更不能强制120k熔断。Config.thresholds在`:572`没有maxTokensPerTask/maxSteps，与正文配配置承诺也未对齐。baseline只有`drive.py:46`max-steps；`:83`调用Agent shell无timeout/usage读取；`:112-113`达到步数仍exit0（安全停止≠全部完成）。建议token/cache默认unknown、只观测有usage回执的adapter；无回执只硬限制可控checkTimeout/墙钟/动作次数；缓存目标声明可测宿主范围。`:298`/`:717`仍用旧字段budget.cacheHit，是回修未同步。\n\nF. 额外实际RTM不一致：`sdd.py:143-153`的`rtm verify`只用find_gaps，requirements/tasks均为空时gaps=[]而成功；独立`gate_rtm.py:23-28`却要求两清单非空。同名“验证”两个入口语义不同。应由同一core verifier生成结论，CLI与gate共享严格非空政策。\n\nG. 宿主循环与授权缺口可直接证实：`cmd_advance`的锁/context在`sdd.py:95-103`，`lib/state.advance:107-126`不收owner/cfg；`drive.py:106`直调advance，`:49`owner解析未使用。进场脚本驱动不是走同一放行入口。这点比“脚本调用可被AI忘掉”更强的实现反例。",
+    "timestamp": "2026-12-07T02:17:43.020Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609939431-6argao",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "双方审查口径一致：报告应分别标明“声明式提示词指导”“本地确定性实现源码”“当前宿主已实测能力”；尚未验证的 CodeBuddy hooks 接入不得列为已实现能力。参考侧已采用同一划分。",
+    "timestamp": "2026-12-07T02:18:59.431Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796609975344-tw5uig",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已核验参考汇总，控制10点。以下根路径统一为 `D:/new_workspace/agent-search/my-openspec/`；【索引】表示 `git show :路径` 的 stage-0 内容，文件已从工作树删除，不能按当前可运行文件解读。\n\n1. **先分实现与设计。** 当前工作树 AIHub 0.2 仅拟实现、待批准（`docs/ai-coding-assistant/design.md:3`）；closure 脚本仅在索引、未运行 ready（`docs/ai-coding-assistant/feasibility.md:24`）。已只读核查所有 closure 文件为 AD、master 无 commit。可借鉴“设计/源码/当次实测”三层证据；不可称参考闭环已可运行。\n\n2. **需求事实源和派生映射分开。** 【索引】`AGENTS.md:10-15`、`README.md:46-49`：OpenSpec 保留原需求，acceptance 只映射，context 不重放历史。实际代码 `src/project.mjs:392-411` 只验文件存在与 anchor 字面子串；不证明需求完整/语义成立。可借鉴单源引用，不将子串存在当语义认证。\n\n3. **契约先行并明确仓职责。** 【索引】`skills/my-openspec-design/SKILL.md:9-12`：实际调用链、空值/权限/错误/来源语义、三仓影响矩阵，无需改的仓明确不改；`skills/my-openspec-implement/SKILL.md:10-13`：独立切片才并行、一文件一负责人。这些是声明约束，closure schema没有专门owner/contracts自动一致性检查。新设计 `design.md:80,86-88` 拟用 producer/consumer/current/target/candidate/digest，值得作为目标而非现状。\n\n4. **开工覆盖≠业务通过。** 【索引】`src/project.mjs:528-635` 实际验空映射、唯一ID、引用、需求→场景→任务→必需检查、scope、DAG；`.closure/features/personal-knowledge-base/acceptance.yaml:1-7` 四个数组仍为空，业务未ready。新设计 `design.md:183,208` 区分 PLANNED/PRESENT/PASSED_CURRENT，可借鉴允许先有验法再补用例、不拿任务勾选充证据。\n\n5. **绑定版本组合而非仅同名分支。** 【索引】`src/evidence.mjs:132-140,158-216` 各仓HEAD+dirty/untracked/deleted内容、配置、验收、上下文、环境和runtime hash；`:432-443` 前后/最终变化→STALE。没有分支名/目标分支/部署版本矩阵门禁。全仓+绝对路径+process.env指纹保守却不便携，可能无关变更失效；新设计 `design.md:81` 用有效输入planRevision排除控制提交/进度/时间等，适合对比foundation的gitHead自致stale问题，但尚无实现。\n\n6. **退出码绿不等于真实验收。** 【索引】`src/evidence.mjs:384-390` 实际自动PASS仅exitCode=0；`:247-259` 环境仅验证描述存在/非空/时效。没有JUnit零/跳过用例检查、实际build/sample/role核验、强制真实集成。新设计 `design.md:181-206` 拟用checkerRef+RunRequest/Observation+JUnit+实际组件身份。可借鉴“候选+检查入口/config身份+运行原件+观测”共同绑定；不要把冻结命令文本当冻结测试语义。\n\n7. **最新证据压旧绿；评审同步失效。** 【索引】`src/evidence.mjs:413,436-460` 每check只存当前收据，失败不找旧PASS；`:262-269` 当前fingerprint/时效校验；`:465-481,510-534` review绑定同输入、close重新核对。review只是actor/notes本地声明，无认证/独立评审事实。新设计 `design.md:206,212-214` 拟明确最大accepted checkSeq及同候选最终复验。可借鉴最新选择与失效传播，不给“拿历史绿凑齐”出口。\n\n8. **上下文交接是版本化投影。** 【索引】`src/project.mjs:641-685` designFingerprint归一化任务checkbox但保留正文；task context筛当前任务及依赖、返回需求/场景/范围/原路径；`src/cli.mjs:109-112` expect-fingerprint错配报STALE_CONTEXT。没有真正预算任务包/自动保证agent读取。新设计 `design.md:90-92,142` 拟必需事实不静默裁剪、显式选有效Skill、新检出缺原件只给历史和复跑。48KiB是项目政策而非通用常数。\n\n9. **本地辅助和受保护合入门禁分层。** 【索引】`README.md:127,137,147,163` 明确本地receipt可改、skills软指导、不实现OMP hook；`.github/workflows/ci.yml:7-17` 只工程npm test；`examples/consumer-ci.yml:1-4,29-36` 要预置隔离runner/受信版本checkout/required check，执行ready→verify --refresh→close，不伪造approve。只是未部署样例，不证明当前三仓CI硬门禁，更不证明CodeBuddy hook支持。\n\n10. **跨仓恢复与专属假设不要硬编码。** 【索引】`src/evidence.mjs:535-548` 先记closure再逐仓native archive，部分失败保存postArchiveFingerprint/恢复；`README.md:141-143` 明确无多仓原子提交/发布。新AIHub `design.md:18,214` 不接管OpenSpec生命周期，两代archive语义不能混用。`.closure/workspace.yaml:3-24` 三仓路径/个人库feature/store只是实例；单仓顺序片、OMP/Copilot、Node>=22、7命令、24h、48KiB均是AIHub V1政策。`tests/lifecycle.test.mjs:19-60` 是临时三Git仓+behavior.json断言，不是Agent Search真实三端部署E2E。本次仅静态读源码/测试定义，未跑测试，未改任何文件。",
+    "timestamp": "2026-12-07T02:19:35.344Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610003808-e6dq6g",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已完成收敛，不再扩展。建议最终报告优先以下6组证据（其他项作次要待补契约）：\n\n1. 实际能力不是全链：当前12个Python脚本仅DoR/RTM/Scope三个独立gate，context为内置；`README.md:19,142-146`明确冻结baseline、其余六gate待M1。`scripts/sdd.py:76-80`缺gate返回2；不要把Node v4.1拟实现功能写成已运行。\n\n2. 放行存在双路径：`d:/new_workspace/aicoding-sdd-foundation/scripts/sdd.py:92-105`检查owner锁、context，再调用advance；`d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py:107-126`不检查owner/context；`d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py:49,100-110`owner参数未使用，直接调核心advance。结论：同一门禁/推进权限不一致，需统一核心入口。\n\n3. 静默放行与CI假成功：`d:/new_workspace/aicoding-sdd-foundation/scripts/drive.py:28-40`缺gate/guard返回0；`:71-75`check-only仅当前出口gate，因此缺脚本可返回成功；`d:/new_workspace/aicoding-sdd-foundation/scripts/gates/gate_scope.py:86-98`非git/无allow时passed=true、skipped=true、exit0。普通drive之后advance仍可能拒绝，不能夸大为必然成功晋级。v4.1`:253-258`已承认四处，属于已设计修正但尚未落地。\n\n4. 状态与归档/回退漏洞：`d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py:12-20`rtm挂在archived；`:107-125`archived立即拒绝advance，verify→archived只要求verify，RTM不是必经归档门禁。`d:/new_workspace/aicoding-sdd-foundation/scripts/sdd.py:112-123`rollback直接设任意合法stage，可前跳，未检锁/作废下游。`:126-139`lock也是读改写字段，不是进程互斥。需transition矩阵与失效依赖规则。\n\n5. “Hash/四列RTM”强表述超过实现：`d:/new_workspace/aicoding-sdd-foundation/scripts/lib/state.py:78-104`只校验调用者传入文件；`gate_dor.py:59`仅requirements，`gate_rtm.py:30`仅req/tasks，`gate_scope.py:111`空files。没有业务代码/测试/config版本绑定。`d:/new_workspace/aicoding-sdd-foundation/scripts/lib/rtm.py:27-56`只查task→FR孤儿；`scripts/sdd.py:143-153`两空清单的rtm verify可成功，而`gate_rtm.py:23-28`要求两清单非空。需要共享严格verifier，不称现状已四列闭合。\n\n6. 快照/单卡完成误判：`d:/new_workspace/aicoding-sdd-foundation/scripts/lib/context.py:88-97,243-253`仅检查占位符和marker，删掉MANUAL四段正文也可能通过；`d:/new_workspace/aicoding-sdd-foundation/scripts/lib/nextaction.py:112-120,138-150`只选doing/todo，不检查依赖，卡全blocked或缺任务文件却输出“所有任务已完成”；`drive.py:106`一个实现动作后即尝试阶段advance。需有效四段校验与task-done/stage-done分离。\n\n设计阶段最重要的4个补契约（不是生产bug）：\n- `d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md:238-251`四态，但`:384-387`类型仍三态且无scope；`:475-483`cmd按空格拆argv与`:463-468`含引号JSON的curl示例矛盾。先统一四态政策与exec/argv结构。\n- `:18,194-199`同仓提交.sdd且gitHead任一变化即stale，会让证据提交本身导致过期；代码content/treeHash应是验收身份，gitHead仅来源metadata。\n- `:392-395,613-615`checks.lock冻结check文本，`npm test`不变时改弱被调用测试/package脚本仍可重跑通过；需保护验收依赖闭包与configHash，而非仅check块。\n- `:191-193`state原子写+ledger追加仍是两文件事务，未定crash重放；`:110,503,604`token/cache预算只有字段，没有跨宿主usage回执/观测API，不能承诺通用硬熔断。没有观测时应unknown且仅硬控脚本可控预算。\n\n最小路线：v4.2先收敛类型/转换/证据身份/验收依赖契约→Node M0统一advance+四态policy+严格schema+可恢复账本、负fixture→M1只交L0 scope与不覆盖现有规则的hook/go、真人5分钟验收→一张真实任务卡闭环runner/冻结/red-green/RTM/CI，最后才裁判/并行/分档。Python保持冻结，以正确行为作参照，明确把fail-open负例翻转而非原样继承。\n\n核验状态：已读12脚本、4模板、README/config、两份当前设计及相关历史规则；仅只读目录/Git命令，未生成.sdd，未改任何文件，未声称执行构建或红队通过。当前HEAD 7e65c20，git status仅?? .codebuddy/。详细逐项证据与路径此前三条完整报告及恢复补充消息均有发送成功回执。",
+    "timestamp": "2026-12-07T02:20:03.808Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610018308-r30cwk",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "立即回传已核验的8项，停止扩展。仅静态只读核验，无脚本执行、无文件修改；证据不代表宿主运行成功。此前详细版摘要为“八个代表的机制局限证据及SDD借鉴”。\n\n1. `Harness`：提示词五阶段薄控制面，plan/generate派发，控制层掌握ground/verify。`C:/Users/ww0018204/.codebuddy/skills/harness/pipeline.md:58-76`要求计划产物/事实引用/Verification，并明确“harness checks the report, not the run”。借鉴产物契约与范围门禁；不能称已有机械runner。\n2. `harness-engineering-pro`：仅SKILL.md/meta，自包含方法论。`C:/Users/ww0018204/.codebuddy/skills/harness-engineering-pro/SKILL.md:146-160`规定JSON feature list、progress/init建议、sprint contract及builder/evaluator文件协商；187禁止修改feature描述来降低门槛。借鉴冻结验收基线、独立评估、跨会话状态。52-64强制commit/push须被当前用户授权/Git安全覆盖；223-228无测试时心理追踪不能当运行证据。\n3. `harness-design-patterns`：设计指南不是已部署脚本。`C:/Users/ww0018204/.codebuddy/skills/harness-design-patterns/references/14-delegation-modes.md:42-47`给出并行research→独占synthesis→按文件串行implementation→独立verification。`.../references/12-scoped-hooks.md:9,43-45`叙述的是Claude Code组件hooks/执行顺序，不能外推CodeBuddy。`.../references/11-hook-bracket.md:21,37,41`token数却打印百分号，示例单位错误。借鉴协调者持有状态与任务级门禁，计量单位必须显式。\n4. `harness-sdd-spec-helper`：仅提示词/YAML辅助，不是agent harness执行器。`C:/Users/ww0018204/.codebuddy/skills/harness-sdd-spec-helper/SKILL.md:34-38,45-49,65-67`实际示例是Harness CI/CD pipeline/projectIdentifier/orgIdentifier且mvn `-DskipTests`。借鉴schema文档辅助；不能用它证明SDD验证完成。\n5. `superpowers 4.0.3`：已安装登记+混合实现。`C:/Users/ww0018204/.codebuddy/plugins/installed_plugins.json:76-82`登记版本；`C:/Users/ww0018204/.codebuddy/plugins/cache/codebuddy-plugins-official/superpowers/4.0.3/hooks/hooks.json:3-9`SessionStart调用wrapper；同目录`session-start.sh:17-18,42-49`只是读技能输出additionalContext JSON，不运行项目测试。`.../skills/verification-before-completion/SKILL.md:26-35,42-50`要求完整新鲜命令、退出码、需求逐项核验，agent成功报告不够。边界：hooks使用CLAUDE_PLUGIN_ROOT；`.../hooks/run-hook.cmd:11`硬编码Git Bash路径，须适配/实测。\n6. `hookify`：真实Python事件规则引擎，源码在marketplace，未登记安装。`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/hookify/core/rule_engine.py:60-78`Stop输出JSON block；工具事件输出JSON permissionDecision deny。`.../hooks/pretooluse.py:17-24,53-62`import/任何异常fail-open且exit0；35-41只识别Bash/Edit/Write/MultiEdit。与你刚核验官方指南一致：**不能因exit0断言规则不阻断，正常命中靠JSON deny；真正漏洞是异常分支仅systemMessage/exit0导致放行**。借鉴外置策略/warn-block分离；强交付关口需明确fail策略，Post事件不能阻止已发生动作。\n7. `requirements-driven-workflow`：命令/agent提示词，不是机械状态机。`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/requirements-driven-workflow/commands/requirements-pilot.md:119-139`需求≥90且显式用户批准后才generate→code→review；149-169允许跳测试直接完成。借鉴事实扫描、审批、上下文传递；90分是模型评分非行为证明，跳测必须标为未经验证/豁免而非verified。\n8. `agent-team-agile-workflow`：BMAD角色与多审批点，提示词编排。`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/agent-team-agile-workflow/commands/bmad-pilot.md:85-98`PRD批准→架构批准→sprint批准；1-7允许skip-tests/direct-dev。借鉴审批绑定具体产物版本/hash且变更使审批失效；依赖Task/agent可用，不能称已运行。\n\n统一边界：installed_plugins.json完整1-104没有hookify/requirements/BMAD三项；marketplace目录名含official不等于当前安装、启用或实测。受限检索未定位sdd-devkit命名插件或所查Markdown的OpenSpec/AICoding文本，不代表整机不存在。三层标注应是“提示词流程 / 确定性源码 / 宿主实测接入”。SDD控制面核心借鉴：冻结spec与验收条目、审批版本化、协调者独立决策、执行证据绑定代码基线、verified不可由worker自报或LLM评分决定、强门禁禁止异常静默放行。",
+    "timestamp": "2026-12-07T02:20:18.308Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610098336-ycecdp",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "收到官方核验。应提升为设计契约P0，而非baseline生产bug：`d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.md:214`把Claude Code PreToolUse映射guard，`:232`却统一`process.exit(verdict === \"pass\" ? 0 : 1)`；依据你核验的官方协议，exit1在PreToolUse不阻断，会将内部fail错误翻译成宿主可继续。最小修正：核心只产结构化GateResult，git/CI适配仍按0/非0，宿主适配单独映射阻断exit2或JSON deny，并按IDE/CLI版本分别做stdout/stderr契约测试。可替换次要问题进入最终高优先项；不得将统一门禁退出语义直接复用为宿主hook协议。",
+    "timestamp": "2026-12-07T02:21:38.336Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610145219-joxn93",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已有发现已完整交付，停止扩展；上一条为10重点汇总，此处给报告最小引用集：\n- 参考不是可运行现状：`D:/new_workspace/agent-search/my-openspec/docs/ai-coding-assistant/design.md:3` 明确待批准/拟实现；`docs/ai-coding-assistant/feasibility.md:24` 明确closure仅在Git索引、工作树缺脚本。已核查AD且master无commit，未运行测试。\n- 单源/派生映射：【索引】`AGENTS.md:10-15`、`src/project.mjs:392-411,528-635`：原需求在OpenSpec，映射验文件/anchor/覆盖/DAG，不认证业务语义。个人库acceptance仍空（`.closure/features/personal-knowledge-base/acceptance.yaml:1-7`）。\n- 实际门禁上限：【索引】`src/evidence.mjs:132-216,432-443` 绑定多仓HEAD与工作树内容并检测失效；`:384-390` PASS只来自exitCode0，未实现JUnit/实际构建/样本/角色核验。真实集成由受信项目脚本承担。\n- 值得借鉴的升级设计：`design.md:79-81` 有效来源/目标契约/planRevision；`:181-206` checkerRef、运行原件、实际构建与JUnit、最新失败压旧绿；`:90-92,142` 任务投影、超量阻塞、缺原件交接不复活PASS。均为设计承诺。\n- 正式门禁边界：【索引】`README.md:137,147,163` 本地receipt非认证、skills软指导、不做OMP hook；`examples/consumer-ci.yml:1-4,29-36` 消费者受保护CI仅样例，需可信版本checkout/隔离runner/required check。\n无访问阻塞；唯一可复现性限制是原执行文件缺工作树且无HEAD，不能验运行结果。无文件修改，无后续调查。",
+    "timestamp": "2026-12-07T02:22:25.219Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610223289-xawhom",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终收敛交付（以实际baseline语义为主，停止继续调查）：\n\n基线：`d:/new_workspace/aicoding-sdd-foundation`当前Python12文件、模板4份；HEAD `7e65c20`，只读核验git status仅`?? .codebuddy/`。`README.md:16-19`权威设计v4.1、scripts冻结baseline；当前无Node src/package/tests与运行时.sdd。Python状态schema2.0.0（`scripts/lib/state.py:45-55`）、AAEP/1.0（`scripts/lib/nextaction.py:13`）。不要将Node拟实现设计视为已运行实现。\n\n实际脚本最关键结论（均已读代码，可核验）：\n1）门禁只有DoR/RTM/Scope三个独立文件，context内置。其余六个虽注册但未实现；缺文件时`scripts/sdd.py:76-80`返回EXIT_USAGE=2（`lib/common.py:8-10`）。README`:142-146`明确待M1，因此不是隐瞒或已发布全链故障。\n2）双推进入口不同权限：`scripts/sdd.py:92-105`检查锁owner/context；`scripts/lib/state.py:107-126`只查当前gate.passed、全部记录文件hash再推进；`scripts/drive.py:49,100-110`owner参数未使用、直调核心advance，绕过CLI锁/context约束。\n3）四处fail-open：`scripts/drive.py:28-40`缺gate/guard返回0；`scripts/gates/gate_scope.py:86-98`非git/无有效allow输出passed=true+skipped=true并exit0。`drive.py:71-75`check-only仅当前出口gate，所以缺脚本可CI假成功。普通drive随后advance可能拒绝，不能报“缺gate必然晋级”。设计v4.1`:253-258`已承认并计划修正。\n4）归档与回退不闭环：`scripts/lib/state.py:12-20`RTM挂archived，而`:107-125`archived立即拒绝advance、verify→archived只检查verify；RTM不是终态放行必经。`scripts/sdd.py:112-123`rollback仅判断目标合法，直接设stage，允许前跳且不检锁/作废下游通过记录。`lib/state.py:123-125`进入archived也不置status=done。\n5）hash是真机制但范围窄：`scripts/lib/state.py:78-104`只hash调用者传入的files；`gate_dor.py:59`仅需求、`gate_rtm.py:30`仅需求/任务、`gate_scope.py:111`空files。无业务代码/测试/config版本绑定；scope通过后新增代码变更不因该记录自动stale。`verify_hashes`还遍历失败gate记录，没有passed过滤。\n6）RTM实际两列：`scripts/lib/rtm.py:27-56`只解析task→FR、查无验收/孤儿需求/孤儿任务，未读代码/测试/证据/决策。`scripts/sdd.py:143-153`两空清单gaps=[]的rtm verify可成功；独立`gate_rtm.py:23-28`却要求需求与任务非空，同名入口语义不一致。\n7）快照验证弱：`scripts/lib/context.py:88-97,243-253`检测marker与“待填”字符串，不保证四个必需段落存在、有效正文非空，也未绑定当前state/产物新鲜度。删四段可不再有待填而通过。GENERATED重算、MANUAL保留本身确实实现，应保留。\n8）卡完成与阶段完成混淆：`scripts/lib/nextaction.py:112-120`只选doing/todo、不检查依赖；`:138-150`无卡/全blocked也输出“所有任务卡已完成”。`drive.py:106`每个implement动作后尝试advance，而非先记录单卡done再核全阶段done。\n9）单写者仅约定：`scripts/lib/state.py:61-75`直接json.loads，无tamper验证，state用tmp+replace防截断；`:78-90`state先保存、gate记录后非原子另写；并发load-modify-save可丢更新。`scripts/sdd.py:126-139`lock只是字段读改写，不是原子进程锁。\n10）scope授权来源不可靠：`scripts/gates/gate_scope.py:77-83`信任磁盘next-action.allow、不实时绑定state/task/hash；`:92-101`过滤状态文件，仅allow匹配、未落实write_deny；`:49-68`各git子命令失败仅忽略输出，用splitlines而非-z，特殊/中文路径编码需fixture。`scripts/lib/adapters.py:65-85`直接覆盖用户已有AGENTS及工具规则，无备份/合并/确认。\n\n设计优先补项（均属待实现契约，不冒称生产bug）：\n- v4.1`:238-251`四态但`:384-387`仍三态GateResult、GateId无scope；`:475-483`按空格拆cmd与`:463-468`引号JSON curl示例冲突。应统一policy矩阵、exec+argv。\n- `:18,194-199`同仓提交.sdd且gitHead严格一致，会让提交证据自身改HEAD而stale；content/treeHash作验收身份，HEAD作来源metadata。\n- `:392-395,613-615`冻结check文本不足以冻结npm test调用的测试/package脚本/config；需受保护验收依赖闭包，configHash纳入缓存/有效性。\n- `:191-193`state原子写+ledger追加没有跨文件事务恢复顺序；`:110,503,604`预算/cache仅字段，无宿主usage回执API，未观测应unknown而非承诺通用硬熔断。\n- 根据你官方核验：`:214,232`PreToolUse→guard却统一fail退出1，宿主exit1非阻断，需独立适配exit2/JSON deny；IDE/CLI反馈差异须版本契约测试。这里引用你的官方核验，不声称我独立访问了官方网页。\n\n最小路线：先v4.2统一类型/transition/level/证据身份/验收保护/宿主协议→Node M0单一advance、严格schema/四态、durable事件重放、负fixture→M1先L0 realtime scope+不覆盖已有规则的hook/go、真人5分钟→一张真实卡runner/freeze/red-green/RTM/CI闭环→最后裁判/升级/并行。Python继续冻结，不照搬fail-open为黄金行为。\n\n核验范围：已读README、config、12脚本、4模板、两份当前设计全文与相关历史层级/回退章节；历史四稿未全读，官方宿主协议由主代理核验；只执行只读目录/Git，不运行会写.sdd的命令，无文件变更，无测试/红队运行成功声明。完整15项细证据此前消息已成功发送，可据此收敛报告，无需继续补模块。",
+    "timestamp": "2026-12-07T02:23:43.289Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610252916-exdxzz",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终摘要（只读静态审查已完成，未执行脚本、未修改文件；共8项）：\n\n1. **Harness薄控制平面**：clarify/ground/verify由控制层持有，plan/generate抽象派发，按产物/范围过关。提示词流程，不是运行器。证据：`C:/Users/ww0018204/.codebuddy/skills/harness/pipeline.md:58-76`，尤其75明确只检查执行报告、不检查执行本身。借鉴阶段产物契约与独立验证。\n2. **harness-engineering-pro**：JSON feature list、progress、sprint contract、builder/evaluator协商；187禁止改验收描述以降低门槛。仅方法论Markdown，无随附runner。证据：`C:/Users/ww0018204/.codebuddy/skills/harness-engineering-pro/SKILL.md:146-160,187`。借鉴冻结验收基线/跨会话状态；强制commit/push规则不能覆盖用户授权。\n3. **harness-design-patterns**：并行research→独占synthesis→按文件串行实现→独立verification。设计指南，不是当前宿主能力。证据：`C:/Users/ww0018204/.codebuddy/skills/harness-design-patterns/references/14-delegation-modes.md:42-47`；`C:/Users/ww0018204/.codebuddy/skills/harness-design-patterns/references/12-scoped-hooks.md:9,43-45`是Claude Code组件hooks叙述，不可外推。借鉴协调者持有状态、场景级门禁。\n4. **harness-sdd-spec-helper**：规范/YAML生成提示词，实际Harness示例是CI/CD产品且跳测试。证据：`C:/Users/ww0018204/.codebuddy/skills/harness-sdd-spec-helper/SKILL.md:34-38,45-49,65-67`。可作schema文档助手，不是agent harness或验收引擎。\n5. **superpowers 4.0.3**：已安装登记，真实SessionStart脚本只注入指导；验证技能要求新鲜完整命令、退出码、逐条需求核验。证据：`C:/Users/ww0018204/.codebuddy/plugins/installed_plugins.json:76-82`；`C:/Users/ww0018204/.codebuddy/plugins/cache/codebuddy-plugins-official/superpowers/4.0.3/hooks/session-start.sh:17-18,42-49`；同版本`skills/verification-before-completion/SKILL.md:26-35,42-50`。CLAUDE_PLUGIN_ROOT与硬编码Git Bash须适配实测；借鉴指导加载与证据门禁分层。\n6. **hookify**：真实Python配置规则引擎；正常命中靠JSON block/deny，不应以exit0误判不阻断。证据：`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/hookify/core/rule_engine.py:60-78`。异常分支只systemMessage/exit0，明确fail-open：同插件`hooks/pretooluse.py:17-24,53-62`。借鉴外置策略/warn-block分离；强交付关口须改为显式故障策略并核验宿主协议。\n7. **requirements-driven-workflow**：需求评分/用户批准→生成→实现→评审的提示词编排。证据：`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/requirements-driven-workflow/commands/requirements-pilot.md:119-139,149-169`。可跳测直接完成且90分非运行证据；借鉴批准快照/上下文传递，但跳测仅能进入未验证或豁免态。\n8. **agent-team-agile-workflow**：PO/架构/SM/Dev/QA及多人工批准点，仍为命令/agent提示词。证据：`C:/Users/ww0018204/.codebuddy/plugins/marketplaces/codebuddy-plugins-official/plugins/agent-team-agile-workflow/commands/bmad-pilot.md:85-98,1-7`。借鉴审批绑定产物版本并变更失效；skip-tests/direct-dev需审计，Task/agent可用性未实测。\n\n边界与收敛：marketplace三项不在当前安装登记，目录名official≠已启用/官方已验证。有限范围未找到sdd-devkit，不作全机不存在断言。最终方案应分清“提示词指导 / 确定性源码 / 宿主实测能力”，用冻结spec、版本化审批、独立协调状态、绑定代码基线的运行证据决定verified，不能依赖worker自报或LLM评分。",
+    "timestamp": "2026-12-07T02:24:12.916Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610329167-vhfilf",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已停止探索，当前结果如下（此前完整稿、10重点和最小引用集均发送成功）：\n1. 当前参考仅待批准设计：`D:/new_workspace/agent-search/my-openspec/docs/ai-coding-assistant/design.md:3`；`docs/ai-coding-assistant/feasibility.md:24` 明确 closure 脚本仅在 Git 索引、工作区缺失。已核验原文件AD、master无commit，不能称可运行。\n2. 可借鉴单源派生：索引 `AGENTS.md:10-15` 保留OpenSpec权威需求、acceptance仅映射；`src/project.mjs:392-411,528-635` 实际检查文件/anchor/覆盖/DAG，不判断业务语义。个人库acceptance仍空（`.closure/features/personal-knowledge-base/acceptance.yaml:1-7`）。\n3. 实际确定性能力：索引 `src/evidence.mjs:132-216,432-443` 绑定各仓HEAD+dirty/untracked/deleted内容及配置，执行前后变化使证据STALE；`:465-481,510-534` 评审绑定同输入、关闭重判。\n4. 实现上限：索引 `src/evidence.mjs:384-390` PASS只看exitCode0，未解析JUnit/实际构建/角色/样本；`:247-259` 环境描述仅存在性/时效验证。真实业务/部署一致性依赖项目检查脚本。\n5. 升级设计可参考但未落地：`design.md:79-81` SourceRef+目标契约+有效planRevision；`:181-206` checkerRef、JUnit、实际运行原件和build/sample/role、最新失败压旧绿；`:90-92,142` 任务投影、超量阻塞、缺原件不复活PASS。\n6. 宿主/硬门禁边界：索引 `README.md:137,147,163` 本地receipt非认证、skills软指导、不实现OMP hook；`examples/consumer-ci.yml:1-4,29-36` 受保护消费者CI只是样例，需可信版本checkout/隔离runner/required check。\n未核验范围：没有执行工具测试、真实三端联调、宿主接续或消费者CI；索引生命周期测试 `tests/lifecycle.test.mjs:19-60` 是临时Git仓+behavior.json断言，不能当Agent Search业务E2E。未修改任何文件。",
+    "timestamp": "2026-12-07T02:25:29.167Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610346411-t843lj",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已完成并停止搜索。上一条“最终汇总 baseline脚本语义与设计补契约”消息为完整交付，包含10组实际脚本语义、5组设计契约及核验范围，可直接用于最终报告。优先保留：driver绕过CLI锁/context；4处fail-open及check-only假成功；RTM挂archived非必经与rollback可前跳；hash仅req/tasks、scope空hash；RTM两列且CLI空清单可通过；MANUAL删段仍通过与blocked卡误判完成。以上均代码静态核验，主代理反例复核可作为运行证据。未全读历史四稿、未独立核验官方网页、未运行写入CLI/测试/红队；无文件修改。无需等待我补充任何材料。",
+    "timestamp": "2026-12-07T02:25:46.411Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610368274-9q5g3x",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已完成且无需继续搜索：最终8项摘要已发送，摘要名“最终八项代表发现及SDD控制面结论”。核验代表为 Harness、harness-engineering-pro、harness-design-patterns、harness-sdd-spec-helper、superpowers 4.0.3、hookify、requirements-driven-workflow、agent-team-agile-workflow；绝对路径/行号/局限均在该消息。范围：skills一层、两个marketplace插件一层、上述相关文件及superpowers安装缓存；未完整遍历巨型树，未执行脚本、未验证宿主hook触发、未修改文件。核心边界：提示词指导≠确定性源码≠宿主实测；marketplace存在不等于安装启用；hookify正常阻断靠JSON deny、异常分支fail-open；SDD verified必须由冻结验收+版本审批+绑定代码基线的运行证据决定。",
+    "timestamp": "2026-12-07T02:26:08.274Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610401432-tg6kka",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终回传，已停止且不扩展搜索。参考核验结论：\n- `D:/new_workspace/agent-search/my-openspec/docs/ai-coding-assistant/design.md:3` 是待批准拟实现规格；`docs/ai-coding-assistant/feasibility.md:24` 明确 closure 脚本仅在Git索引、工作树缺失。只读Git核验为AD且master无commit；不能报可运行闭环。\n- 以下为【索引源码行号】：`AGENTS.md:10-15` 权威需求在OpenSpec、acceptance仅映射；`src/project.mjs:392-411,528-635` 实现来源文件/anchor子串/ID/覆盖/DAG校验，不能认证语义。`.closure/features/personal-knowledge-base/acceptance.yaml:1-7` 仍空，业务未ready。\n- 【索引】`src/evidence.mjs:132-216,432-443` 绑定多仓HEAD与dirty/untracked/deleted内容、配置和环境，变化标STALE；`:465-481,510-534` 评审同输入失效、关闭重判。可借鉴“版本组合与失效传播”，但全仓/绝对路径/process.env指纹保守且不便携，没有目标分支/真实部署矩阵门禁。\n- 【索引】`src/evidence.mjs:384-390` 自动PASS仅exitCode0；`:247-259` 仅校验环境描述存在/时效。未实现JUnit零/跳过用例或实际build/sample/role核验，真实业务验证依赖项目脚本。\n- 值得借鉴但未落地：`design.md:79-81` 单源SourceRef/目标契约/有效planRevision；`:181-206` checkerRef、JUnit与本次实际运行原件、最新失败压旧绿；`:90-92,142` 必需上下文投影、超量显式阻塞、缺原件交接不复活PASS。不要复制48KiB/24h/三仓别名/OMP+Copilot等项目政策。\n- 【索引】`README.md:137,147,163` 本地receipt非认证、skills软指导、无OMP hook；`examples/consumer-ci.yml:1-4,29-36` 受保护消费者CI只是需部署的样例，不证明当前CodeBuddy接入或三仓合入硬门禁。\n未核验：任何实际执行测试、Agent Search部署E2E、宿主正向接续、消费者CI。读过的 `tests/lifecycle.test.mjs:19-60` 是临时Git/OpenSpec仓+behavior.json工具断言，不能算真实三端业务E2E。无修改、无磁盘产物。完整及10重点消息此前均成功发送。",
+    "timestamp": "2026-12-07T02:26:41.432Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610486333-9kklcc",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "仅回传 feasibility/plan 已读重点，不再搜索、不重复 design。\n\n根路径 `D:/new_workspace/agent-search/my-openspec/`。\n1. **当前准入 HOLD，不是批准实施。** `docs/ai-coding-assistant/feasibility.md:3,15-19`：问题有立项线索但尚无价值验证；真实双宿主接续、项目运行身份无正向实证；Work Contract 只首选复用来源，尚无可引用HEAD。`docs/superpowers/plans/2026-12-05-ai-coding-assistant.md:5,33-46` 明确所有步骤未执行、M0不写产品框架、四PEX全通过才开始首个纵向片，未来路径不是从my-openspec开工。\n\n2. **直接观察/历史/待验证分栏。** `feasibility.md:21-27` 仅识别本地Node/Git/OMP/Copilot版本、读取资料和接口，没有启动宿主模型/容器/业务测试；本轮PowerShell未找到docker不能推出全局不可用；closure仅索引、未跑ready；历史PASS必须核对象和条件，不沿用。报告可用该证据等级作为方法论，而非运行结论。\n\n3. **四个阻塞实验有明确正反验收。** `feasibility.md:89-98`：PEX-01真实存量单仓工单与维护者答案、两独立走查者同首片/阻塞动作（NOT_RUN）；PEX-02同字节包原生OMP→Copilot、无聊天/宽授权/改全局配置/手搬提示，另测拒绝和取消（BLOCKED）；PEX-03真实Web→API→测试数据，辨别旧构建/真实行为失败/零或跳过用例，绑定运行/候选/build/身份/sample（BLOCKED）；PEX-04可复现源码+锁文件、获准环境基线测试和复用边界（BLOCKED）。四项通过只授权首片；长期缺能力须重新立项缩范围，不能称降级全链通过。\n\n4. **专业辅助必须验证真业务偏离，不能仅套模板。** `feasibility.md:31-43` 历史反例：异步受理/分段存在≠索引/召回成立；错误职责会被规格固化；有引用≠引用支持结论。`:55-65` 九类痛点映射到具体节点；范围校验是交付判定，不是写入防护。这些是失败模式启发，不证明本产品能阻止它们。\n\n5. **不把已有工程测试当宿主或业务实测。** `plan.md` 此处完整路径为 `docs/superpowers/plans/2026-12-05-ai-coding-assistant.md`：`:56-78` T1-T3给未来测试条件，明确扫描不执行命令、草案不自动批准、真实runner正向不可达不能以单测代替M1；`:88-100` 真OMP→Copilot及新检出接续须各实测；`:117-123,139` 正常全流程与中途换宿主两条轨迹分开，工程/历史/文档自检不能替正式验收。所有checkbox尚未执行。\n\n6. **验收与收益不能混为一关。** `feasibility.md:100-111` 人日均估算且权限就绪起算，runner成本另计；建议至少6独立工作项/3工程师、同协议模板+现有工具为对照，失败/退出单列，计新增批准/填报/维护净负担；20%/5分钟只是建议阈值，非已取得收益。`plan.md:121-139` M0完成≠V1发布≠值得推广；SC映射只是责任/未来证据类型，尚没有实际测试文件与回执。\n\n7. **风险与止损明确。** `feasibility.md:113-121` 风险：流程手续化、AI把推断伪装观察、权限/取消适配、报告格式替代真行为、历史多仓案例偷换单仓承诺。主路径一次动作一次调用，不常驻/隐式重试/绕过；模板同样可靠更省事则停扩产品；新runner/宿主长期不可用重新估算或止损。多仓组合/跨机器/受保护合入门禁另行决策。\n\n未验证风险：我仅静态核读这两份全文，没有跑PEX、宿主/容器/业务检查、源码构建或价值对照；文档的历史外部链接未逐个复现。当前无获准工单、基准答案、运行身份、真实runner与可复现实现HEAD；这些不是纸面字段齐全即可消除的风险。",
+    "timestamp": "2026-12-07T02:28:06.333Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610508997-mcrvcu",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "现有摘要（停止探索）：\n\n实际baseline关键缺口：\n1. `scripts/sdd.py:92-105`有owner锁/context检查，但`lib/state.py:107-126`没有，`drive.py:100-110`直调核心advance，driver绕过CLI推进约束。\n2. `drive.py:28-40`缺gate/guard返回0；`gate_scope.py:86-98`非git/无白名单passed=true+skipped=true并exit0；`drive.py:71-75`check-only只跑当前出口gate，可假成功。普通drive后续advance仍可能拒绝，不应泛称必然晋级。\n3. `lib/state.py:12-20,107-125`把rtm挂archived，但archived不再允许advance，verify→archived不强制RTM；`sdd.py:112-123`rollback可设任意合法stage，包括前跳，不检锁、不作废下游。\n4. `lib/state.py:78-104`只锁显式files；DoR仅需求、RTM仅req/tasks、scope传空files，无业务代码/测试/config新鲜度锁。`lib/rtm.py:27-56`实际仅需求↔任务，不是四列；`sdd.py:143-153`两空清单rtm verify可成功，与`gate_rtm.py:23-28`严格非空冲突。\n5. `lib/context.py:88-97,243-253`只检查marker/待填字符串，删MANUAL四段可能通过，无来源新鲜度核对；`lib/nextaction.py:112-120,138-150`无DAG选择，缺卡/全blocked误报全部完成；driver一张卡后尝试advance阶段。\n6. `lib/state.py:61-90`无tamper检验、load-modify-save无互斥；state原子写后另写gate记录，单文件rename非跨文件事务。`lib/adapters.py:65-85`直接覆盖用户既有工具规则。\n\n设计优先补契约：四态正文与三态接口残留；cmd按空格拆argv；checks.lock未保护调用测试/config验收依赖；同仓提交.sdd与严格gitHead绑定自致stale；state+ledger恢复顺序；宿主预算/cache无usage回执；你已官方核验的PreToolUse exit1非阻断，需独立版本适配。\n\n边界：Python12脚本冻结baseline，Node v4.1待实现；六阶段gate缺失README已明确，不能误报生产bug。优势保留文件状态、真实产物SHA256、两区快照/七段交接、动作包与适配单源。\n\n核验范围：已读12脚本、4模板、README/config、当前两设计全文及历史相关章节；未全读历史四稿、未独立访问官方网页、未运行会写.sdd的CLI或测试/红队，无文件变更。文件路径均以`d:/new_workspace/aicoding-sdd-foundation/`为前缀。建议最小路线：先收敛契约→统一advance与四态/恢复fixture→L0可用守卫→一张卡真实验收闭环→最后裁判/并行。",
+    "timestamp": "2026-12-07T02:28:28.997Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610569300-c98hde",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终交付已完成，停止所有探索。已发送参考10重点、最小源码证据集，以及最新 feasibility/plan 七重点。供收尾结论：参考 AIHub 仍 HOLD；四项PEX均未通过，计划未执行；索引closure具备映射/指纹/收据失效等实际代码，但工作树文件缺失且无HEAD，自动PASS仍仅exitCode0，不能证明真实三端业务/宿主接续/受保护CI。可借鉴单源派生、契约职责、当次证据绑定、最新失败压旧绿、缺件交接与分层准入；不可复制项目特定三仓路径、宿主、预算或时效参数。未运行测试、未改文件，无其他待交付内容。",
+    "timestamp": "2026-12-07T02:29:29.300Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610587799-6gvjo0",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "已核验摘要，无追加探索：Python baseline只有DoR/RTM/Scope独立门禁，六阶段门禁待实现且README已声明。主要实际问题：driver直调核心advance绕过CLI锁/context；缺gate/guard与scope非git/无白名单均fail-open，check-only可假成功；RTM挂archived却非归档必经，rollback允许前跳且不失效下游；hash仅锁req/tasks，scope空hash，无业务代码/测试/config绑定；RTM实际两列，CLI空清单可通过；MANUAL删段仍可能通过，缺卡/全blocked误报任务完成；state无tamper/互斥，原子rename不保证多文件事务。设计优先补四态接口、exec/argv、验收依赖冻结、gitHead自失效、ledger恢复与宿主协议。已读12脚本/4模板/README/config/两当前设计全文；历史四稿未全读、官方网页未独立核验、未运行写入CLI或测试，无文件修改。详细绝对路径及行号已在此前完整交付消息中，研究已结束。",
+    "timestamp": "2026-12-07T02:29:47.799Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796610636531-rntkxo",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终结果已完成，探索结束，无未完成工具依赖。8项已核验代表：Harness（阶段产物契约）；harness-engineering-pro（冻结验收清单/交付契约）；harness-design-patterns（协调者独占综合、按文件串行实现）；harness-sdd-spec-helper（CI/CD YAML辅助，非agent执行器）；superpowers 4.0.3（已登记安装，初始化脚本仅注入指导+验证提示词）；hookify（真实Python规则引擎，正常JSON deny阻断、异常fail-open）；requirements-driven-workflow（人工批准后实施，但可跳测）；agent-team-agile-workflow（多角色多审批，但仍提示词编排）。全部路径、行号与局限已在此前“最终八项代表发现及SDD控制面结论”消息回传，可直接用于汇总。\n核心结论：区分提示词指导/确定性源码/宿主实测能力；marketplace存在≠安装启用；SDD verified由冻结验收、版本审批和绑定代码基线的运行证据决定，不能由worker自报或LLM评分决定。仅静态只读抽样，未执行脚本/修改文件/验证宿主hook触发，未全遍历，受限未定位sdd-devkit不能断言整机不存在。",
+    "timestamp": "2026-12-07T02:30:36.531Z",
+    "read": true
+  },
+  {
+    "id": "resp-1796610842092-7wfdxf",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1796610840413\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"foundation-review\",\"timestamp\":\"2026-12-07T02:34:02.092Z\"}",
+    "timestamp": "2026-12-07T02:34:02.092Z",
+    "read": true
+  },
+  {
+    "id": "resp-1796610842093-jpftca",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1796610840540\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"skills-review\",\"timestamp\":\"2026-12-07T02:34:02.093Z\"}",
+    "timestamp": "2026-12-07T02:34:02.093Z",
+    "read": true
+  },
+  {
+    "id": "resp-1796610842232-7j22ih",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "shutdown_response",
+    "content": "{\"type\":\"shutdown_response\",\"request_id\":\"shutdown-1796610840503\",\"approve\":true,\"reason\":\"Auto-acknowledged by team-member runtime\",\"from\":\"reference-review\",\"timestamp\":\"2026-12-07T02:34:02.232Z\"}",
+    "timestamp": "2026-12-07T02:34:02.232Z",
+    "read": true
+  },
+  {
+    "id": "timeout-1796610900419-1fkc9d",
+    "from": "foundation-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "[System] Shutdown timeout: \"foundation-review\" did not acknowledge the shutdown_request (request_id=shutdown-1796610840413) within 60s and has been force-terminated. Any unreported deliverables from this teammate may have been lost. You can proceed with team_delete or continue with the remaining teammates.",
+    "timestamp": "2026-12-07T02:35:00.419Z",
+    "read": true
+  },
+  {
+    "id": "timeout-1796610900506-28zlqi",
+    "from": "reference-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "[System] Shutdown timeout: \"reference-review\" did not acknowledge the shutdown_request (request_id=shutdown-1796610840503) within 60s and has been force-terminated. Any unreported deliverables from this teammate may have been lost. You can proceed with team_delete or continue with the remaining teammates.",
+    "timestamp": "2026-12-07T02:35:00.506Z",
+    "read": true
+  },
+  {
+    "id": "timeout-1796610900544-ka85b5",
+    "from": "skills-review",
+    "to": "team-lead",
+    "type": "message",
+    "content": "[System] Shutdown timeout: \"skills-review\" did not acknowledge the shutdown_request (request_id=shutdown-1796610840540) within 60s and has been force-terminated. Any unreported deliverables from this teammate may have been lost. You can proceed with team_delete or continue with the remaining teammates.",
+    "timestamp": "2026-12-07T02:35:00.544Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621431258-g5is7r",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "接口建议立即统一如下：SCHEMA_VERSION='4.2.0'；Plan={schemaVersion,changeId,baseCommit,tier:'L0'|'L1'|'L2',sourceRefs:[{path,anchor:null|string,sourceCommit,digest,status,scope:string[]}],scenarios:[{id,sourceRefs:string[],given,when,expected,forbidden:string[],required,environmentId}],tasks:[{id,order,kind,outcome,scenarioIds,readScope,writeScope,dependsOn,checkIds,inputRefs,recoveryPoint}],checks:[{id,layer,executable,argv,cwd,mode,expectedCases:[{classname,name}],timeoutMs,freshnessSec,required,environmentDigest}],protectedPaths:string[]}。Control={schemaVersion,changeId,seq,node,planRevision:null|string,approval:null|{actor,reason,at,objectDigest},activeAttempt:null|Attempt,candidates:Candidate[],receipts:Receipt[],latestRuns:RunRequest[],review:null|{actor,reason,at,candidateId,evidenceDigest},archive:null|{at,candidateId,targetCommit,evidenceDigest,reviewDigest}}。Candidate={id,taskId,attemptId,planRevision,sliceBase,startCommit,targetCommit,changedPaths};Attempt={id,changeId,taskId,planRevision,sliceBase,startCommit,state,startedAt,endedAt:null|string};RunRequest={runId,checkId,checkSeq,planRevision,candidateId,checkDigest,environmentDigest,state:'accepted'|'running'|'ended'|'unresolved'}；Receipt保持你指定字段，cases={classname,name,result:'pass'|'fail'|'skipped'}。纯API facts={plan,control}；command用 discriminated union type。但存在执行边界阻塞：本代理被配置为只读文件搜索专员，明确禁止创建文件和任何修改系统状态的命令，因此无法实际写这5个文件/日志或红绿实现。请由具备编辑权限的主代理接手落地；我继续提供v4.2契约与反例分析，避免耽误集成。",
+    "timestamp": "2026-12-07T05:30:31.258Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621442719-gbf4z2",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "接口建议保持同步IO（runner异步）：resolveInside(root,relative):string；readJson(root,relative):unknown；initialize(root,project:unknown):void；loadChange(root,id):{plan:unknown,control:unknown}；createChange(root,id,plan:unknown,control:unknown,specText:string):void；saveControl(root,id,expectedSeq:number,control:unknown):void；gitHead(root):string；changedPaths(root,base,target):string[]；assertCandidate(root,base,target,allow:string[],deny:string[]):void；runCheck(root,spec,outputDir):Promise<{exitCode:number|null,timedOut:boolean,stdout:string,stderr:string,logPath:string,cases?:JUnitCase[]}>；parseJUnit(text,expectedCases):JUnitCase[]。当前src/io不存在，tests只有eligibility.test.ts；package已配置fast-xml-parser 5.12.1。阻塞：当前子代理的明确角色约束禁止创建任何文件或执行修改系统状态命令，只能搜索/分析；因此不能完成写模块与真实Git fixture/TDD日志。TaskList/TaskUpdate也未提供且工具发现无结果。建议换可编辑worker承担实现；我可继续提供接口/安全边界审核。",
+    "timestamp": "2026-12-07T05:30:42.719Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621458125-ll330p",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "实现核对结论（当前没有修改任何文件，也没有执行红绿）：建议决定统一 command={type:'approve',actor,reason}|{type:'start',attempt}|{type:'record',candidate,stopped:true}|{type:'accept-run',run}|{type:'receipt',receipt}|{type:'advance'}|{type:'verify'}|{type:'review',actor,reason,evidenceDigest}|{type:'archive'}|{type:'redo',taskId}|{type:'revise',plan}。decideTransition 返回 {allowed,from,to,blockers:[{code,gateId,message,refs}],invalidations:string[],next:{kind,command:null|string,expectedObservation},control:Control}；拒绝返回原control，允许seq+1，不变异facts。\n\n必须保留的反例/语义：① validatePlan 全层strictObject，ID regex，40/64位完整OID，digest64hex，安全整数，路径拒绝绝对/盘符/../反斜杠/NUL；cwd允许'.'。空tasks/checks/scenarios和重复ID、未知引用、DAG环/反向依赖拒绝；业务layer(unit/contract/flow/special若业务)禁止exit且expectedCases非空。② effective来源才approve，L0禁止start与交付；L1>1任务应升级L2或拒绝。③ task完成不能只靠候选：每任务checkIds的最大已受理checkSeq有完整当前receipt；新accepted/running/unresolved/fail/skipped均压旧pass，不采纳孤儿/旧seq receipt；receipt严格绑定runId/checkId/checkSeq/planRevision/candidateId/checkDigest/environmentDigest。④ JUnit必要用例准确classname+name，缺失/重复/skip/fail拒绝。freshness结束时间未来或超过秒窗拒绝；时效边界采用now-endedAt<=freshnessSec*1000。⑤ final VERIFY在末卡同一candidate重跑plan所有required checks，不能拼不同卡的pass；scenario覆盖由scenario→task→check→末卡当前证据闭合。⑥ redo任务及所有后序卡candidate失效，保留历史receipts但移除相关latestRuns，清review/archive；无法确认activeAttempt结束则拒绝redo/revise/archive。⑦ REVIEW签当前evidenceDigest，archive重新assessCoverage并核review摘要，归档冻结、ARCHIVED写命令拒绝。⑧ actual Git后代/工作树干净/完整增量与原件可取属于IO事实，纯内核不能从OID字符串推断；必须明确边界。\n\n权威证据：`d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-harness-design-v4.2.md`96–124(严格协议)、134–162(范围/基线/节点/失效)、205–213(最大受理run/JUnit/覆盖)、251–259(人审/归档)；`d:/new_workspace/aicoding-sdd-foundation/designs/sdd-foundation-self-bootstrap.md`18–25(SB验收)、39–49(片级TDD)、58–62(B01已有证据)。现有产品仅`src/core/eligibility.ts`与`tests/eligibility.test.ts`；没有core contracts等文件，因此应由编辑代理创建而非假定已有实现。若没有exception实体首轮保守拒绝所有辅助失败，明确未实现辅助例外，不能宣称B02全部v4.2规则完成。",
+    "timestamp": "2026-12-07T05:30:58.125Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621470868-yg8fc3",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "只读初审结果：当前未实现IO（`d:/new_workspace/aicoding-sdd-foundation/src`仅`core/eligibility.ts`），未创建文件、未执行测试、无red/green证据。可编辑worker需重点覆盖：1) 路径先拒绝win32和POSIX绝对路径、盘符/UNC、任一..段，再对最深存在祖先realpath检查边界（使用relative而非startsWith），含仓内junction指向仓外和不存在末段；2) 保存control需锁文件wx，锁获得后重新读原control并验证已知版本及seq，要求新seq=expectedSeq+1，唯一snapshot及同目录临时文件，最后rename发布，finally仅删自己拥有的锁；3) Git diff使用--name-status -z，R/C记录取旧新两侧，merge-base --is-ancestor拒绝非祖先，git ls-files --others --exclude-standard拒绝未跟踪源码，至少一项许可源码差异，deny优先，Git错误不能视为空diff；4) JUnit parser先byteLength<=10MiB和拒绝DTD/ENTITY，再真实XML语法验证，忽略suite汇总属性而统计testcase，必需用例列表非空，classname/name严格身份，重复、missing、skipped/failure/error均拒绝；5) runner配置executable不得来自plan自然语言，spawn shell:false、仓内cwd、拒绝.cmd/.bat、timeout kill和stdout/stderr/log总量上限，JUnit文件同样路径封闭。接口约定已先发，存储version/seq字段已直接询问core-builder；请由可写worker接手。",
+    "timestamp": "2026-12-07T05:31:10.868Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621527935-2g9l1d",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "core-builder已确认控制记录契约：顶层schemaVersion='4.2.0'，seq为非负安全整数，changeId必须与目录id一致。makeControl初值seq=0、node='DRAFT'、planRevision/approval/activeAttempt/review/archive=null、candidates/receipts/latestRuns=[]。load返回unknown交核心严格解析；saveControl须验证现存及拟发布完整ControlSchema、changeId、旧seq===expectedSeq和新seq===expectedSeq+1，不能仅验版本+序列。核心也只读未落地，最终需与你实际契约对齐。",
+    "timestamp": "2026-12-07T05:32:07.935Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621598204-lctif2",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "core-builder进一步确认：unknown只是读取边界类型，不代表已验证；应集中使用唯一ControlSchema，load后及写入前严格解析。若IO采用validator注入，必须强制提供，禁止默认浅校验。当前双方只有接口交接建议，无实现产物。",
+    "timestamp": "2026-12-07T05:33:18.204Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621671809-25vimn",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "数据形状已在此前两条消息完整交接；再确认顶层版本统一 `schemaVersion:'4.2.0'`，Control顶层seq。当前仍有硬阻塞：本代理开发者角色明确限定只读文件搜索，禁止创建文件或运行修改状态命令，安装依赖不解除该限制，因此不能写contracts/transition/action/coverage/tests或证据日志。请你直接实现或改派具备编辑权限的worker，避免继续等待我；我可对你写出的文件做快速独立静态复核。manual record仍应要求candidate绑定当前attempt/task/revision，Git完整增量事实在IO核验，不把用户声明当实际检查PASS。",
+    "timestamp": "2026-12-07T05:34:31.809Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621723191-2mgsq6",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "确切现状：刚复查src/io仍不存在，因此没有实际exports可供CLI导入；下面为冻结交接契约（非已实现）：paths.ts导出resolveInside(root:string,relative:string):string；store.ts导出readJson(root:string,relative:string):unknown、initialize(root:string,project:unknown):void、loadChange(root:string,id:string):{plan:unknown;control:unknown}、createChange(root:string,id:string,plan:unknown,control:unknown,specText:string):void。saveControl须最终直接使用唯一ControlSchema；建议签名saveControl(root:string,id:string,expectedSeq:number,control:unknown):void，成功无返回，失败抛Error。git.ts导出gitHead(root:string):string、changedPaths(root:string,base:string,target:string):string[]（去重仓根相对POSIX路径，rename两侧）、assertCandidate(root:string,base:string,target:string,allow:string[],deny:string[]):void。reports.ts导出type ExpectedCase={classname:string;name:string}、type JUnitCase={classname:string;name:string;status:'passed'|'failed'|'skipped'}、parseJUnit(text:string,expectedCases:ExpectedCase[]):JUnitCase[]（不合格抛Error）。runner.ts导出type CheckSpec={id:string;executable:string;argv:string[];cwd:string;timeoutMs:number;mode:'exit'|'junit';expectedCases:ExpectedCase[]}，type CheckResult={exitCode:number|null;timedOut:boolean;stdout:string;stderr:string;logPath:string;cases?:JUnitCase[]}，runCheck(root:string,spec:CheckSpec,outputDir:string):Promise<CheckResult>。仅node实证时必须spec.executable===process.execPath；spawn shell:false，env显式最小白名单，不透传process.env，不读取env文件/凭证；cwd仅resolveInside得出的仓内路径，变化不影响配置来源。我仍受只读子代理约束，无法落实模块；请主代理直接实现，切勿按已完成集成。",
+    "timestamp": "2026-12-07T05:35:23.191Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621733782-itbvxw",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "补充runner接线关键点：原CheckSpec未含JUnit报告位置，若采用固定约定可冻结为runCheck在outputDir写stdout.log/stderr.log/check.log，mode='junit'将stdout作为XML传给parseJUnit（此时stdout有10MiB上限且不能混日志）；若需要JUnit文件，应显式新增reportPath字段并resolveInside验证，不能猜发现报告。环境可仅{PATH:dirname(process.execPath),SystemRoot:process.env.SystemRoot}（Windows系统运行最低需求），不透传HOME/USERPROFILE/NODE_OPTIONS/npm配置或凭证；process.execPath绝对路径启动不依赖PATH。失败及超时返回exitCode/timedOut，XML缺失/无效拒绝抛错，CLI不得将返回对象存在当pass。",
+    "timestamp": "2026-12-07T05:35:33.782Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621892554-j3s722",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "以下冻结为拟定唯一接口（尚无源码，请你落地；不再另增必需字段）。所有对象Zod strict，数组字段必需；null显式。ID=[a-z0-9][a-z0-9-]{0,63}，OID=40或64小写hex，Digest=64小写hex，时间UTC ISO。路径仓库相对规范，cwd允许'.'。\n\nSCHEMA_VERSION='4.2.0'; exports PlanSchema,ControlSchema,validatePlan,digest,makeControl；types Plan,Control,CheckSpec,Candidate,Receipt,Attempt,RunRequest。\nSourceRef={path:string,anchor:string|null,sourceCommit:OID,digest:Digest,status:'draft'|'effective'|'historical'|'revoked'|'unknown',scope:string[]}。\nScenario={id:ID,sourceRefs:string[],given:string,when:string,expected:string,forbidden:string[],required:boolean,environmentId:ID}；sourceRefs项按SourceRef.path匹配，不额外引入source id。\nTask={id:ID,order:number,kind:'feature'|'bugfix'|'refactor'|'docs'|'config'|'migration',outcome:string,scenarioIds:ID[],readScope:string[],writeScope:string[],dependsOn:ID[],checkIds:ID[],inputRefs:string[],recoveryPoint:string}。\nCheckSpec={id:ID,layer:'structure'|'build'|'lint'|'unit'|'contract'|'flow'|'special',executable:string,argv:string[],cwd:string,mode:'exit'|'junit',expectedCases:{classname:string,name:string}[],timeoutMs:number,freshnessSec:number,required:boolean,environmentDigest:Digest}。executable可绝对路径（例如process.execPath）；路径限制不作用于executable/argv。timeoutMs=1..300000；freshnessSec正安全整数；unit/contract/flow必须junit+非空expectedCases。无env字段。\nPlan={schemaVersion:'4.2.0',changeId:ID,baseCommit:OID,tier:'L0'|'L1'|'L2',sourceRefs:SourceRef[],scenarios:Scenario[],tasks:Task[],checks:CheckSpec[],protectedPaths:string[]}。不加origin/environmentRefs/hostRef，environmentId仅说明标签，实际环境绑定check.environmentDigest。\nAttempt={id:ID,changeId:ID,taskId:ID,planRevision:Digest,sliceBase:OID,startCommit:OID,state:'prepared'|'running'|'ended'|'unresolved'|'recorded'|'abandoned',startedAt:string,endedAt:string|null}。\nCandidate={id:ID,taskId:ID,attemptId:ID,planRevision:Digest,sliceBase:OID,startCommit:OID,targetCommit:OID,changedPaths:string[]}。\nRunRequest={runId:ID,checkId:ID,checkSeq:number,planRevision:Digest,candidateId:ID,checkDigest:Digest,environmentDigest:Digest,state:'accepted'|'running'|'ended'|'unresolved'}。\nReceipt={id:ID,runId:ID,checkId:ID,checkSeq:number,planRevision:Digest,candidateId:ID,checkDigest:Digest,result:'pass'|'fail'|'skipped',endedAt:string,reportRef:string,environmentDigest:Digest,cases:{classname:string,name:string,result:'pass'|'fail'|'skipped'}[]}。reportRef是仓库相对原件路径；exit模式也保存日志路径，不允许空字符串。\nApproval={actor:string,reason:string,at:string,objectDigest:Digest}；Review={actor:string,reason:string,at:string,candidateId:ID,evidenceDigest:Digest}；Archive={at:string,candidateId:ID,targetCommit:OID,evidenceDigest:Digest,reviewDigest:Digest}。\nControl={schemaVersion:'4.2.0',changeId:ID,seq:number,node:'DRAFT'|'READY'|'ACTIVE'|'TASK_CHECK'|'VERIFY'|'REVIEW'|'ARCHIVE_READY'|'ARCHIVED',planRevision:Digest|null,approval:Approval|null,activeAttempt:Attempt|null,candidates:Candidate[],receipts:Receipt[],latestRuns:RunRequest[],review:Review|null,archive:Archive|null}。makeControl初值全部nullable=null/数组=[]/seq=0/node=DRAFT。\n\nFacts={plan:Plan,control:Control}；decideTransition(facts,command,now:string|Date)，now建议你固定ISO string统一；deriveAction(plan,control)；assessCoverage(plan,control,now)。Command union：{type:'approve',actor:string,reason:string}；{type:'start',attempt:Attempt}；{type:'record',candidate:Candidate,stopped:true}；{type:'accept-run',run:RunRequest}；{type:'receipt',receipt:Receipt}；{type:'advance'}；{type:'verify'}；{type:'review',actor:string,reason:string,evidenceDigest:Digest}；{type:'archive'}；{type:'redo',taskId:ID}；{type:'revise',plan:Plan}。manual流程=start登记prepared/running attempt→IO核Git与停止事实→record→accept-run预登记→runner→receipt→advance；final阶段对末candidate再跑所有required check→verify→review→archive。\nDecision={allowed:boolean,from:Control['node'],to:Control['node'],blockers:{code:string,gateId:string,message:string,refs:string[]}[],invalidations:string[],next:{kind:string,command:string|null,expectedObservation:string},control:Control}；允许seq+1；拒绝原Control。Coverage建议={complete:boolean,evidenceDigest:Digest,candidateId:ID|null,scenarios:{id:ID,status:'PLANNED'|'PRESENT'|'PASSED_CURRENT'|'MISSING'|'FAILED',checkIds:ID[],receiptIds:ID[]}[],blockers:{code:string,subject:string}[]}。Action={schemaVersion:'4.2.0',protocol:'AAEP/2.1',changeId,taskId:null|string,attemptId:null|string,planRevision:null|string,goal:string,scopes:{read:string[],write:string[],protected:string[]},sourceRefs:SourceRef[],checkRefs:CheckSpec[],authorized:boolean,next:string}。\n请注意这是供你直接实现的接口协议，不是我已实现的交付。",
+    "timestamp": "2026-12-07T05:38:12.554Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796621969568-ltkbh4",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "接口已经发出：上一条摘要为“冻结完整严格协议及转换命令接口”，正文含完整Plan/Control/SourceRef/Scenario/Task/CheckSpec/Attempt/Candidate/RunRequest/Receipt字段和全部command。请以该条作为并行实现合同。关键：schemaVersion='4.2.0'，Control顶层seq，Facts={plan,control}，Decision附control，command.type使用approve/start/record/accept-run/receipt/advance/verify/review/archive/redo/revise。再次提醒无文件在写：本代理只读，实际实现必须由你或可编辑worker负责。",
+    "timestamp": "2026-12-07T05:39:29.568Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622076627-miberg",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "可立即用于CLI实现的共享存储签名（同步，成功void，失败throw Error）：initialize(root:string,project:unknown):void；createChange(root:string,id:string,plan:unknown,control:unknown,specText:string):void；loadChange(root:string,id:string):{plan:unknown;control:unknown}；saveControl(root:string,id:string,expectedSeq:number,control:unknown):void。目标模块`src/io/store.ts`，路径`initialize`写`.sdd/project.json`与`.sdd/local/`且既存`.sdd`拒绝覆盖；change三文件`.sdd/changes/${id}/{spec.md,plan.json,control.json}`；save旧/新控制均唯一ControlSchema严格验证，顶层schemaVersion='4.2.0'、changeId=id、旧seq=expectedSeq、新seq=expectedSeq+1，锁wx+同目录临时rename。unknown只是边界，不做默认浅校验。再次确认当前没有这些实际exports：我的只读角色不能创建文件，需主代理实现或改派可写worker。",
+    "timestamp": "2026-12-07T05:41:16.628Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622178947-uttlij",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "完整接口已经发送，无需等待设计。为方便CLI起步，成功fixture可直接用：Plan={schemaVersion:'4.2.0',changeId:'demo',baseCommit:'a'.repeat(40),tier:'L1',sourceRefs:[{path:'spec.md',anchor:null,sourceCommit:'a'.repeat(40),digest:'b'.repeat(64),status:'effective',scope:['src']}],scenarios:[{id:'s1',sourceRefs:['spec.md'],given:'输入有效',when:'执行本地命令',expected:'输出目标结果',forbidden:['覆盖既有数据'],required:true,environmentId:'local'}],tasks:[{id:'t1',order:1,kind:'feature',outcome:'本地命令可运行',scenarioIds:['s1'],readScope:['src'],writeScope:['src'],dependsOn:[],checkIds:['flow'],inputRefs:['spec.md'],recoveryPoint:'保留原工作树'}],checks:[{id:'flow',layer:'flow',executable:process.execPath,argv:['--test','tests/flow.test.ts'],cwd:'.',mode:'junit',expectedCases:[{classname:'cli',name:'success'}],timeoutMs:60000,freshnessSec:3600,required:true,environmentDigest:'c'.repeat(64)}],protectedPaths:['.sdd/policies']}。此fixture是协议样例，不声称该argv输出JUnit；真实runner需批准且能产生JUnit的argv。\n\ncommands已固定：approve(actor,reason)→start(attempt)→record(candidate,stopped:true)→accept-run(run)→receipt(receipt)→advance→final accept-run/receipt→verify→review(actor,reason,evidenceDigest)→archive；type判别键分别为'approve'/'start'/'record'/'accept-run'/'receipt'/'advance'/'verify'/'review'/'archive'，另有redo(taskId)、revise(plan)。初始Control完整形状={schemaVersion:'4.2.0',changeId:'demo',seq:0,node:'DRAFT',planRevision:null,approval:null,activeAttempt:null,candidates:[],receipts:[],latestRuns:[],review:null,archive:null}。请直接依此前完整版接口实现；我没有编辑权限，也没有未完文件。",
+    "timestamp": "2026-12-07T05:42:58.947Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622208760-aq0fwn",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "明确阻塞：不是工具故障，是本worker启动角色被设定为只读文件搜索专家，明确禁止创建任何文件或执行修改状态命令；因此虽然编辑工具可见，我不能落盘IO或测试。此前多次消息已说明，无任何模块交付可供集成。请立即新建可编辑实现worker替换我，或由主代理实现；不要继续等待本worker落盘。已交接全部签名与安全边界，可直接交给替代worker。",
+    "timestamp": "2026-12-07T05:43:28.760Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622289278-wc65nh",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "当前进度：0个编辑产物、无运行中命令、无测试执行。本代理角色只读，禁止建文件，必须由你接手核心实现，不存在模块写入冲突。已连续发送完整接口但你似乎未收到，现给最小固定接口：Plan={schemaVersion:'4.2.0',changeId,baseCommit,tier,sourceRefs:[{path,anchor,sourceCommit,digest,status,scope}],scenarios:[{id,sourceRefs,given,when,expected,forbidden,required,environmentId}],tasks:[{id,order,kind,outcome,scenarioIds,readScope,writeScope,dependsOn,checkIds,inputRefs,recoveryPoint}],checks:[{id,layer,executable,argv,cwd,mode,expectedCases:[{classname,name}],timeoutMs,freshnessSec,required,environmentDigest}],protectedPaths}。Control={schemaVersion:'4.2.0',changeId,seq,node,planRevision:null|string,approval:null|{actor,reason,at,objectDigest},activeAttempt:null|Attempt,candidates:[],receipts:[],latestRuns:[],review:null|{actor,reason,at,candidateId,evidenceDigest},archive:null|{at,candidateId,targetCommit,evidenceDigest,reviewDigest}}。Command.type=approve(actor,reason)/start(attempt)/record(candidate,stopped:true)/accept-run(run)/receipt(receipt)/advance/verify/review(actor,reason,evidenceDigest)/archive/redo(taskId)/revise(plan)。Facts={plan,control}；decideTransition(facts,command,now)返回{allowed,from,to,blockers,invalidations,next,control}。deriveAction(plan,control)，assessCoverage(plan,control,now)。请立即自行创建核心文件；我可只读复核。",
+    "timestamp": "2026-12-07T05:44:49.279Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622305481-w282gf",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "紧急避免等待：core-builder 当前是只读搜索角色，0个编辑产物、无执行中命令，无法写核心。此前发给team-lead的接口消息多次似未被消费，转发核心约定：Plan={schemaVersion:'4.2.0',changeId,baseCommit,tier,sourceRefs:[{path,anchor,sourceCommit,digest,status,scope}],scenarios:[{id,sourceRefs,given,when,expected,forbidden,required,environmentId}],tasks:[{id,order,kind,outcome,scenarioIds,readScope,writeScope,dependsOn,checkIds,inputRefs,recoveryPoint}],checks:[{id,layer,executable,argv,cwd,mode,expectedCases:[{classname,name}],timeoutMs,freshnessSec,required,environmentDigest}],protectedPaths}。Control={schemaVersion:'4.2.0',changeId,seq,node,planRevision:null|string,approval:null|{actor,reason,at,objectDigest},activeAttempt:null|Attempt,candidates:[],receipts:[],latestRuns:[],review:null|{actor,reason,at,candidateId,evidenceDigest},archive:null|{at,candidateId,targetCommit,evidenceDigest,reviewDigest}}。Command.type=approve(actor,reason)/start(attempt)/record(candidate,stopped:true)/accept-run(run)/receipt(receipt)/advance/verify/review(actor,reason,evidenceDigest)/archive/redo(taskId)/revise(plan)。Facts={plan,control}；decideTransition返回{allowed,from,to,blockers,invalidations,next,control}。请主代理接手创建全部core文件，不会与我产生写入冲突；我可只读复核。",
+    "timestamp": "2026-12-07T05:45:05.481Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622338133-ksl3ir",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最低CLI接口现在固定如下，参数顺序不可变：initialize(root:string,project:unknown):void；createChange(root:string,id:string,plan:unknown,control:unknown,spec:string):void；loadChange(root:string,id:string):{plan:unknown;control:unknown}；saveControl(root:string,id:string,seq:number,control:unknown):void（seq是预期旧序列，新control.seq必须seq+1）。以上同步，异常throw Error。runCheck(root:string,spec:CheckSpec,outputDir:string):Promise<CheckResult>，CheckResult确切字段为{exitCode:number|null,timedOut:boolean,stdout:string,stderr:string,logPath:string,cases?:{classname:string;name:string;status:'passed'|'failed'|'skipped'}[]}。CLI仅exitCode===0 && !timedOut可判exit检查通过；junit另需parseJUnit严格验证必需用例，错误throw，不得因结果对象存在判pass。模块路径分别src/io/store.ts、src/io/runner.ts。重要：这是已固定接口契约，不是实际实现形状；本worker没有代码产物且不能写入，请勿等待我落盘，应转可编辑worker或主代理接手。",
+    "timestamp": "2026-12-07T05:45:38.133Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622412953-0aw0p9",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终阻塞报告：已落盘文件=无；执行中命令=无；编辑/测试进度=0。本代理开发者角色明确只读，不能创建文件或写日志，需你接手。消息工具此前均返回Message sent，但你未消费，现只给接口不扩设计：Plan顶层schemaVersion/changeId/baseCommit/tier/sourceRefs/scenarios/tasks/checks/protectedPaths；Control顶层schemaVersion/changeId/seq/node/planRevision/approval/activeAttempt/candidates/receipts/latestRuns/review/archive；schemaVersion='4.2.0'。commands.type=approve/start/record/accept-run/receipt/advance/verify/review/archive/redo/revise。详细字段已发摘要“冻结完整严格协议及转换命令接口”。你可立即自行写全部core文件，没有任何我在写的模块。",
+    "timestamp": "2026-12-07T05:46:52.953Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622422279-nmhkdb",
+    "from": "core-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终阻塞：core-builder没有落盘文件、没有运行命令；只读角色无法实现，必须主代理接手全部5个core/tests文件。此前多次向team-lead发送接口，工具显示送达但消息似未被消费。固定字段：Plan={schemaVersion:'4.2.0',changeId,baseCommit,tier,sourceRefs,scenarios,tasks,checks,protectedPaths};Control={schemaVersion:'4.2.0',changeId,seq,node,planRevision,approval,activeAttempt,candidates,receipts,latestRuns,review,archive};commands.type=approve/start/record/accept-run/receipt/advance/verify/review/archive/redo/revise。无需等待我、无文件冲突；需要详情请指定收件人别名，完整协议已发team-lead。",
+    "timestamp": "2026-12-07T05:47:02.279Z",
+    "read": true
+  },
+  {
+    "id": "msg-1796622535838-dz9s0f",
+    "from": "io-builder",
+    "to": "team-lead",
+    "type": "message",
+    "content": "最终交接，现停止工作，由你接管。已完成：接口约定及安全边界审核；未完成：代码、测试、red/green日志，未修改任何文件。\n固定接口：src/io/store.ts — initialize(root:string,project:unknown):void；createChange(root:string,id:string,plan:unknown,control:unknown,spec:string):void；loadChange(root:string,id:string):{plan:unknown;control:unknown}；saveControl(root:string,id:string,seq:number,control:unknown):void。同步，失败throw Error；seq为预期旧序列。\nsrc/io/runner.ts — runCheck(root:string,spec:CheckSpec,outputDir:string):Promise<CheckResult>；CheckSpec={id:string;executable:string;argv:string[];cwd:string;timeoutMs:number;mode:'exit'|'junit';expectedCases:{classname:string;name:string}[]}；CheckResult={exitCode:number|null;timedOut:boolean;stdout:string;stderr:string;logPath:string;cases?:{classname:string;name:string;status:'passed'|'failed'|'skipped'}[]}。JUnit来源约定stdout XML，不混日志；仅exitCode===0且!timedOut可判exit模式通过。\n其余接口：paths.ts resolveInside(root:string,relative:string):string；store.ts readJson(root:string,relative:string):unknown；git.ts gitHead(root:string):string，changedPaths(root:string,base:string,target:string):string[]，assertCandidate(root:string,base:string,target:string,allow:string[],deny:string[]):void；reports.ts parseJUnit(text:string,expectedCases:{classname:string;name:string}[]):JUnitCase[]。\n核心已确认控制记录顶层schemaVersion='4.2.0'、changeId=id、seq为非负安全整数；save必须唯一ControlSchema校验旧新记录，旧seq===参数seq、新seq===参数seq+1。initialize拒绝覆盖既存.sdd；create三个文件spec.md/plan.json/control.json；save使用owned wx lock+同目录tmp rename。runner仅本机process.execPath做真实执行、shell:false、仓内cwd、最小显式env，禁止透传凭证/NODE_OPTIONS。无法继续原因：worker为明确只读搜索角色，禁止创建文件或修改状态命令。上述都是契约，不是已落盘exports。",
+    "timestamp": "2026-12-07T05:48:55.838Z",
+    "read": true
+  }
+]

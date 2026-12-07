@@ -1,32 +1,41 @@
 # SDD 交付底座（sdd-foundation）
 
-给「用 AI 写代码」这件事加一层控制平面：让流程不可跳步、验收不可伪造、上下文不可丢失。
+给「用 AI 写代码」加一层轻量控制平面：以变更为单位组织有效事实、执行已批准验法，并据当前证据判定下一步与交付资格。
 
-> 它不是代码生成器，是质量与流程的约束层，架在任何宿主 Harness（Claude Code / Codex / Cursor / Copilot / WorkBuddy / 自研）之上。
-> **抢不到宿主的执行循环，就抢「放行权」**——门禁不过，`advance` 拒绝推进。
-
-一个**可执行的约束层**：用硬门禁把「需求 → 设计 → 拆解 → 开发 → 测试 → 审查 → 真环境 → 归档」串起来。任何环节不达标，`exit 1` 就地阻断，AI 无法伪装通过。
-
-同时它解决 AI 编码最容易崩的三件事：**上下文丢失、多 Agent 跑偏、换工具就失效**。
+> **当前进入自举开发：v4.2 架构基线，按切片验证与编码。** 首片纯资格判定已实现并通过16项测试；完整CLI、schema/typecheck、runner与宿主/CI仍未完成。现有 `scripts/` 保持冻结。
+> 宿主负责代码生成、编辑和工具循环；本产品负责计划、范围、证据和放行规则。不会承诺本地不可伪造、任意工具不可绕过或上下文永不丢失。
 
 ## 先读哪份文档
 
 | 文档 | 是什么 | 状态 |
 |---|---|---|
-| [`designs/sdd-foundation-harness-design-v4.md`](designs/sdd-foundation-harness-design-v4.md) | **权威架构 v4.1（唯一事实源）**：产品边界、六层设计、模型分派、9 道门禁规格、接口签名、实施顺序 | 当前 |
-| [`designs/sdd-foundation-harness-review-v1.md`](designs/sdd-foundation-harness-review-v1.md) | 现状诊断：13 项缺口定级、重构决策卡、迁移顺序 | 当前 |
-| `designs/archive/` | v0–v3 历史稿，**保留不删**（本产品主张可审计、可回放，删自己的历史与它矛盾） | 归档 |
-| `scripts/` | Python 实现，**冻结为 baseline**：后续 Node 重写由它做行为预言机，只锁退出码语义 | 基线 |
+| [`designs/sdd-foundation-harness-design-v4.2.md`](designs/sdd-foundation-harness-design-v4.2.md) | **唯一权威架构 v4.2**：首版范围、核心实体、状态/门禁、候选/证据、恢复、宿主与CI边界 | 本轮定稿，运行待验证 |
+| [`designs/sdd-foundation-admission-v4.2.md`](designs/sdd-foundation-admission-v4.2.md) | 按能力分层准入；T1–T5是阶段范围映射，不作一次大任务派发 | 后续实验按片执行 |
+| [`designs/sdd-foundation-self-bootstrap.md`](designs/sdd-foundation-self-bootstrap.md) | 开发本项目的SB需求、B01–B08切片、问题/证据/修复闭环 | B01已验证，后续未完成 |
+| [`designs/sdd-foundation-harness-design-v4.md`](designs/sdd-foundation-harness-design-v4.md) | v4.1 历史设计，不再作为实现依据 | 被替代 |
+| [`designs/sdd-foundation-harness-review-v1.md`](designs/sdd-foundation-harness-review-v1.md) | 历史诊断，部分前文结论已在其后文撤回，不作为当前能力证明 | 历史 |
+| `designs/archive/` | v0–v3 历史稿，保留供审计 | 历史 |
+| `scripts/`、`templates/`、`sdd.config.json` | Python 基线；仅保留正确行为参照，fail-open 等负例必须纠正，不能锁成黄金结果 | 冻结 |
 
-## 核心原则
+## 定稿原则
 
-1. **门禁脚本化**：合格与否由脚本 `exit code` 裁决，不由 AI 自称。
-2. **状态唯一写入**：`state.json` 只由 `scripts/sdd.py` 写，AI 只能读。
-3. **产物 Hash 锁定**：门禁通过后文件被改动 → 门禁自动失效，必须重跑。
-4. **RTM 四列闭合**：需求 ↔ 任务 无孤儿才放行。
-5. **项目无关**：编译/测试命令全在 `sdd.config.json`，Node/Go/Python/前端都能套。
-6. **上下文可重建**：关键信息不在对话里，在文件里；任何 Agent 进场都能重建最小工作集。
-7. **流程推进权在脚本**：AI 只拿到「当前这一件事」，跳不了步。
+1. 变更级计划与证据：意图 → 场景 → 任务 → 检查 → 当次结果 → 交付决定。
+2. 唯一转换内核：CLI、驱动、hook共用资格检查；任务完成不等于阶段完成。
+3. 验收义务与测试实现分离：允许受控补测，不允许降低必需场景或改弱执行链。
+4. 同候选、同检查、同实际环境取证；新失败不能回捞旧绿，例外不能改写原结果。
+5. 单原子控制发布点，同机锁与seq校验；未知进程未停止时不新派发。
+6. 原始日志/锁/机器路径与可提交控制材料分区，保留原用户规则，适配可退出。
+7. 明确建议、本地检查、宿主事件、受保护CI的不同边界；无实际验证不声明支持。
+
+## 下一阶段
+
+本项目就是首个真实案例：依据 [自举需求与切片](designs/sdd-foundation-self-bootstrap.md) 逐片开发，问题记录在 `designs/self-bootstrap/issues.jsonl`，接续状态在 `designs/self-bootstrap/progress.json`。首片使用 `npm.cmd test`（Windows）或 `npm test`，当前16项通过；Node TS剥离有实验性警告，完整typecheck尚未执行。
+
+下一步B02锁定TypeScript工具链，形成完整合同/schema与状态转换；对应存储、Git、runner、宿主实验在各片前执行，不阻塞无关纯内核，不提前宣称整套工具已可用。
+
+## 历史 Python 基线说明
+
+以下目录、命令与旧实测记录仅说明基线，不是 v4.2 使用指南；本轮未复跑旧实测。已知局限包括缺失六个阶段门禁、部分驱动/范围检查静默放行、RTM仅需求与任务、推进路径检查不一致、用户规则直接覆盖。不要将 `drive.py --check-only` 用作完整可信CI，不要在已有规则项目直接运行 `adapt --tools all`。
 
 ## 目录
 
@@ -35,8 +44,10 @@ sdd-foundation/
 ├── README.md                    # 本文件
 ├── sdd.config.json              # 每项目改这里
 ├── designs/
-│   ├── sdd-foundation-harness-design-v4.md    # 权威架构（唯一事实源）
-│   ├── sdd-foundation-harness-review-v1.md    # 现状诊断与重构决策卡
+│   ├── sdd-foundation-harness-design-v4.2.md  # 当前唯一权威架构
+│   ├── sdd-foundation-admission-v4.2.md       # 准入与首版计划（未执行）
+│   ├── sdd-foundation-harness-design-v4.md    # v4.1 历史稿
+│   ├── sdd-foundation-harness-review-v1.md    # 历史评估
 │   └── archive/                 # v0–v3 历史稿
 ├── scripts/
 │   ├── sdd.py                   # 状态机 CLI（唯一入口）
@@ -103,7 +114,7 @@ py -3 scripts/sdd.py advance --owner <你>        # 门禁全过 + 交接已填 
 - **`--dead-end` 是硬字段**：已排除的死路是压缩时最易丢、代价最高的信息，不填就不许 `advance`。
 - **实测体量**：1 需求 + 2 任务卡 → 快照约 1.05 KB（≈350–500 tokens）。
 
-详见 `01-harness-design.md`。
+详见 [v4.1 历史设计](designs/sdd-foundation-harness-design-v4.md)；当前上下文规则以 v4.2 为准。
 
 ## 跨工具接入
 
@@ -120,7 +131,7 @@ py -3 scripts/sdd.py advance --owner <你>        # 门禁全过 + 交接已填 
 | WorkBuddy | 插件技能调 `sdd.py`，纪律以 `AGENTS.md` 为准 |
 | 自研 Harness | 直接消费 `.sdd/next-action.json`（纯 JSON，无依赖） |
 
-**为什么能通吃**：只假设工具能「读一个 md + 跑一条命令」。能力再弱降级到 `drive.py --dry-run` 人工粘贴也能跑。**流程确定性由脚本保证，不由工具能力保证。**
+**历史适配机制**：基线提供引用壳和人工动作包，不证明所有宿主已加载规则或实际支持拦截。v4.2 的支持声明须通过版本化协议实验。
 
 ## 已实测（真实执行结果）
 
@@ -137,15 +148,12 @@ py -3 scripts/sdd.py advance --owner <你>        # 门禁全过 + 交接已填 
 | `adapt --tools all` | 生成六份壳 | 6 个文件全部写入 |
 | 需求无对应任务 | 阻断 | `exit 1`，报「孤儿需求」 |
 
-## 里程碑
+## 历史里程碑（不表示 v4.2 已完成）
 
-- **M0 内核（已完成）**：状态机 + 配置 + DoR/RTM 门禁 + Hash 锁定
-- **M0.5 上下文与协作（已完成）**：上下文快照 + AAEP 动作包 + 交接协议 + 越界门禁 + 驱动器 + 跨工具适配
-- M1：补齐 design/tasks/build/test/review/verify 六道门禁（`gate_test` 优先，红→绿是「假测试」的唯一硬解）
-- M2：插件技能改为调用底座命令 + 团队锁/负责人
-- M3：自举验证（用底座开发一个真实小项目）
+- **基线 M0**：状态机 + 配置 + DoR/RTM 门禁 + 产物 Hash。
+- **基线 M0.5**：两区快照 + AAEP 动作包 + 交接 + 范围检查 + 驱动器 + 适配壳。
+- 基线后续规划为补齐门禁、插件接入与真实项目验证；当前路线已由 v4.2 准入计划取代。
 
-## 与插件的关系
+## 插件边界
 
-插件 `sdd-devkit` 负责「教 AI 怎么做 + 编排子 Agent」；本底座负责「**判定做没做到**」。
-技能里的门禁步骤一律调用 `scripts/sdd.py gate run ...`，不得自判。
+`sdd-devkit` 是历史文档中的插件接入设想，本轮未确认其安装、启用或执行。插件/Skills 可提供专业指导，只有实际接入并验证的 runner/hook/CI 才能承担对应执行职责；不将目录或提示词视为已验证强制流程。

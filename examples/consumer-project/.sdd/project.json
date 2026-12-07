@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "4.2.0",
+  "name": "consumer-project-simulation",
+  "kind": "cli",
+  "simulation": true,
+  "evidenceStatus": "NOT_RUN"
+}

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "bootstrap/1",
+  "activeSlice": "b01",
+  "governor": "manual",
+  "sourceRefs": ["designs/sdd-foundation-harness-design-v4.2.md", "designs/sdd-foundation-self-bootstrap.md"],
+  "implementedCapabilities": ["pure task and gate eligibility", "blocker collection", "input facts unchanged"],
+  "unverifiedCapabilities": ["TypeScript typecheck", "full schema and policy", "CLI", "atomic store", "candidate scope", "runner evidence", "CodeBuddy hooks", "CI", "cross-project productivity"],
+  "latestVerification": {
+    "command": "npm.cmd test; capture LASTEXITCODE and exit it",
+    "exitCode": 0,
+    "tests": 16,
+    "passed": 16,
+    "failed": 0,
+    "skipped": 0,
+    "runtime": "Node 22.16.0",
+    "warning": "ExperimentalWarning: Type Stripping",
+    "rawRef": ".sdd/local/bootstrap-evidence/b01-green.log",
+    "review": "independent static review closed empty-gate and stale-n-a findings"
+  },
+  "openIssueIds": ["sb-issue-001"],
+  "nextAction": "B02: lock TypeScript tooling, consolidate contracts, implement schema/transition with tests; do not claim full platform verified"
+}

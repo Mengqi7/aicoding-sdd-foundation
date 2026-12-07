@@ -1,0 +1,25 @@
+{
+  "name": "architecture-audit",
+  "mainConversationId": "2a7ebc09257b4b4bada7d50004722c89",
+  "workspacePath": "d:/new_workspace/aicoding-sdd-foundation",
+  "createdAt": "2026-12-07T02:09:49.125Z",
+  "options": {
+    "workspacePath": "d:/new_workspace/aicoding-sdd-foundation"
+  },
+  "members": [
+    {
+      "memberId": "core-builder@architecture-audit",
+      "name": "core-builder",
+      "role": "实现严格合同与纯流程内核",
+      "sessionId": "fe7237c627914ab18ffdf3cdcaac83d1",
+      "status": "running"
+    },
+    {
+      "memberId": "io-builder@architecture-audit",
+      "name": "io-builder",
+      "role": "实现路径存储Git与本地检查",
+      "sessionId": "7c1a49d8dbf7459eaad7d02009acf60a",
+      "status": "running"
+    }
+  ]
+}

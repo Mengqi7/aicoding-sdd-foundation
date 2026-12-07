@@ -3,6 +3,8 @@ __pycache__/
 *.egg-info/
 .venv/
 node_modules/
+dist/
+.sdd/local/
 
 # OS
 .DS_Store
