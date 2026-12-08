@@ -179,9 +179,19 @@ export function runSoftCheck(
       checkRtmCoverage(changeDir, state, issues);
     }
   } else if (state.stage === 'verify') {
-    checkMarkdownArtifact(changeDir, '04-verify-report.md', [], issues);
+    checkMarkdownArtifact(
+      changeDir,
+      '04-verify-report.md',
+      ['## 1.', '## 2.', '## 3.'],
+      issues
+    );
   } else if (state.stage === 'archive') {
-    checkMarkdownArtifact(changeDir, '05-summary.md', [], issues);
+    checkMarkdownArtifact(
+      changeDir,
+      '05-summary.md',
+      ['## 1.', '## 2.'],
+      issues
+    );
   }
 
   // 2. Git Scope Radar during `implement` stage (Rules 6.2 & 6.3)
@@ -311,14 +321,24 @@ function checkMarkdownArtifact(
     }
   }
 
-  if (content.includes('(待探索填写)')) {
-    issues.push({
-      level: 'warn',
-      code: 'MISSING_SECTION',
-      file: fileName,
-      message: `产物 ${fileName} 中仍包含未填写的模板占位符 "(待探索填写)"`,
-      suggestion: `请按照当前阶段 Skill 指南完成真实代码探索与内容填写，替换模板占位符。`,
-    });
+  const UNFILLED_PLACEHOLDERS = [
+    '(待探索填写)',
+    '(明确本次不修改的边界)',
+    '(记录真实运行通过的套件与用例数)',
+    'Command: `...`',
+    'Observed Output: `...`',
+  ];
+  for (const ph of UNFILLED_PLACEHOLDERS) {
+    if (content.includes(ph)) {
+      issues.push({
+        level: 'warn',
+        code: 'MISSING_SECTION',
+        file: fileName,
+        message: `产物 ${fileName} 中仍包含未填写的模板占位符 "${ph.trim()}"`,
+        suggestion: `请按照当前阶段 Skill 指南完成真实分析或实测填写，替换所有模板占位符。`,
+      });
+      break;
+    }
   }
 }
 

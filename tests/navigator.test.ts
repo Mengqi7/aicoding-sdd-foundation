@@ -30,7 +30,7 @@ describe('P1-T03: navigator & workflow state machine', () => {
       assert.equal(adv2.toStage, 'implement');
       assert.equal(adv2.activeTaskId, 'T01');
       assert.equal(adv2.packet.activeTask?.currentSubStep, 'code');
-      assert.deepEqual(adv2.packet.activeSkillPaths, ['.agents/skills/sdd-implement/SKILL.md']);
+      assert.deepEqual(adv2.packet.activeSkillPaths, ['skills/sdd-implement/SKILL.md']);
 
       // Audit fix verification: Fast Track skips design, so requiredContextFiles must point to 01-explore-and-req.md, NOT 02-design.md!
       assert.equal(
@@ -44,11 +44,11 @@ describe('P1-T03: navigator & workflow state machine', () => {
       // 3. Advance through micro-loop: code -> test -> review -> verify
       const stepCode = advanceWorkflow(root);
       assert.equal(stepCode.packet.activeTask?.currentSubStep, 'test');
-      assert.deepEqual(stepCode.packet.activeSkillPaths, ['.agents/skills/sdd-test/SKILL.md']);
+      assert.deepEqual(stepCode.packet.activeSkillPaths, ['skills/sdd-test/SKILL.md']);
 
       const stepTest = advanceWorkflow(root);
       assert.equal(stepTest.packet.activeTask?.currentSubStep, 'review');
-      assert.deepEqual(stepTest.packet.activeSkillPaths, ['.agents/skills/sdd-code-review/SKILL.md']);
+      assert.deepEqual(stepTest.packet.activeSkillPaths, ['skills/sdd-code-review/SKILL.md']);
 
       const stepReview = advanceWorkflow(root);
       assert.equal(stepReview.toStage, 'verify');
@@ -68,8 +68,8 @@ describe('P1-T03: navigator & workflow state machine', () => {
   it('supports Standard Track, dual-mode Skill resolution (Rule 6.4), multi-card loop, and --back-to rollback', () => {
     const root = mkdtempSync(join(tmpdir(), 'sdd-nav-std-'));
     try {
-      initWorkspace(root, { projectName: 'std-app' });
-      // Remove installed .agents/skills/sdd-clarify to test Rule 6.4 fallback to skills/sdd-clarify/SKILL.md
+      initWorkspace(root, { projectName: 'std-app', hosts: ['claude'] });
+      // Remove installed .agents/skills/sdd-clarify to test 3-tier fallback to ~/.agents/skills/sdd-clarify/SKILL.md
       rmSync(join(root, '.agents', 'skills', 'sdd-clarify'), { recursive: true, force: true });
 
       const s0 = startOrSwitchChange(root, {

@@ -247,7 +247,7 @@ export function initWorkspace(
     config = createDefaultProjectConfig(
       projectName,
       options.defaultTrack ?? 'standard',
-      options.hosts ?? ['claude', 'codex']
+      options.hosts ?? []
     );
     writeProjectConfig(projectRoot, config);
     createdNew = true;
@@ -258,8 +258,7 @@ export function initWorkspace(
     writeFileSync(projectContextPath, renderDefaultProjectContext(config.projectName), 'utf8');
   }
 
-  const hostAdapt = installHostAdapters(projectRoot, config.hosts);
-
+  const hostAdapt = installHostAdapters(projectRoot, options.hosts ?? []);
   return { config, createdNew, hostAdapt };
 }
 

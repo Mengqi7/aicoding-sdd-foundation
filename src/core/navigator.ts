@@ -5,8 +5,9 @@
  *              Fast Track auto-card synthesis, human approval checkpoints, and `--back-to` / `--skip-to`.
  */
 
-import { existsSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   normalizeRelPath,
   VALID_STAGES,
@@ -27,11 +28,13 @@ import {
   renderVerifyReportTemplate,
   writeChangeState,
 } from './workspace.ts';
+const CURRENT_DIR = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = resolve(CURRENT_DIR, '..', '..');
 
 /**
  * Resolves a Skill's relative path using dual-mode resolution (Rule 6.4):
- * 1. Consumer project installed path: `.agents/skills/<skillName>/SKILL.md`
- * 2. Local / self-bootstrap repository path: `skills/<skillName>/SKILL.md`
+ * 1. Consumer project local override (if explicitly installed): `.agents/skills/<skillName>/SKILL.md`
+ * 2. Internal bundled plugin skill path: `skills/<skillName>/SKILL.md`
  */
 export function resolveSkillRelPath(projectRoot: string, skillName: string): string {
   const consumerPath = `.agents/skills/${skillName}/SKILL.md`;
@@ -39,6 +42,30 @@ export function resolveSkillRelPath(projectRoot: string, skillName: string): str
     return consumerPath;
   }
   return `skills/${skillName}/SKILL.md`;
+}
+
+/**
+ * Reads the internal stage skill protocol content directly from the bundled plugin package
+ * so the host AI receives the exact stage instructions inline without exposing 10 sub-skills
+ * in the user's global skill menu.
+ */
+export function loadBundledSkillProtocols(
+  projectRoot: string,
+  skillNames: string[]
+): string {
+  const blocks: string[] = [];
+  for (const name of skillNames) {
+    const consumerFile = join(projectRoot, '.agents', 'skills', name, 'SKILL.md');
+    const bundledFile = join(PLUGIN_ROOT, 'skills', name, 'SKILL.md');
+    const targetFile = existsSync(consumerFile) ? consumerFile : bundledFile;
+    if (existsSync(targetFile)) {
+      const raw = readFileSync(targetFile, 'utf8');
+      // Strip YAML frontmatter to keep inline protocol compact and clean
+      const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim();
+      blocks.push(`<!-- INTERNAL-STAGE-PROTOCOL: ${name} -->\n${body}`);
+    }
+  }
+  return blocks.join('\n\n---\n\n');
 }
 
 /**
@@ -211,6 +238,10 @@ export function computeActionPacket(
   const activeSkillPaths = activeSkillNames.map((name) =>
     resolveSkillRelPath(projectRoot, name)
   );
+  const activeSkillProtocol =
+    state.approvalStatus === 'waiting_human_approval'
+      ? undefined
+      : loadBundledSkillProtocols(projectRoot, activeSkillNames) || undefined;
 
   return {
     ok: true,
@@ -229,6 +260,7 @@ export function computeActionPacket(
         }
       : null,
     activeSkillPaths,
+    activeSkillProtocol,
     requiredContextFiles,
     instruction,
     humanCheckpointPrompt,

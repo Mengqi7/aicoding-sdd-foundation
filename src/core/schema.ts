@@ -99,6 +99,7 @@ export interface ActionPacket {
     verifyCmd: string;
   } | null;
   activeSkillPaths: string[];
+  activeSkillProtocol?: string;
   requiredContextFiles: string[];
   instruction: string;
   humanCheckpointPrompt: string | null;

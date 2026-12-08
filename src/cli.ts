@@ -23,6 +23,7 @@ import {
   startOrSwitchChange,
   writeChangeState,
 } from './core/workspace.ts';
+import { installGlobalSkills } from './adapters/hostAdapter.ts';
 import { advanceWorkflow, computeActionPacket } from './core/navigator.ts';
 import { runSoftCheck } from './core/checker.ts';
 
@@ -92,6 +93,11 @@ function formatActionPacketHuman(packet: ActionPacket, headerNote?: string): str
     lines.push(`[Read Context] ${packet.requiredContextFiles.join(', ')}`);
   }
   lines.push(`[Next Action] ${packet.instruction}`);
+  if (packet.activeSkillProtocol) {
+    lines.push(
+      `\n==================== [SDD 内置阶段专家执行规程 (自动注入)] ====================\n${packet.activeSkillProtocol}\n===============================================================================`
+    );
+  }
   return lines.join('\n');
 }
 
@@ -131,6 +137,27 @@ function runCli(): void {
 
   try {
     switch (command) {
+      case 'install': {
+        const globalRes = installGlobalSkills();
+        const installMsg = [
+          `[SDD Global Install] 插件已封装安装完毕（黑盒模式：10 个内部阶段专家协议已封装在 CLI 内部，对用户只暴露唯一公开入口）：`,
+          ...globalRes.globalSkillDirs.map((d) => `  ✓ 全局唯一公开入口 Skill: ${d}/sdd/SKILL.md`),
+          `  ✓ 在任意业务项目中只需运行 \`sdd init\`，只会在该项目下生成唯一目录 \`.sdd/\`！`,
+        ].join('\n');
+        printOutput(
+          asJson,
+          {
+            ok: true,
+            command: 'install',
+            globalSkillDirs: globalRes.globalSkillDirs,
+            installedSkills: globalRes.installedSkillNames,
+          },
+          installMsg
+        );
+        process.exitCode = 0;
+        break;
+      }
+
       case 'init': {
         const projectName = getStringFlag(flags, 'project');
         const trackRaw = getStringFlag(flags, 'track') as TrackType | undefined;
@@ -145,11 +172,26 @@ function runCli(): void {
               .filter((h) => VALID_HOSTS.includes(h as HostType)) as HostType[])
           : undefined;
 
-        const { config, createdNew } = initWorkspace(projectRoot, {
+        const { config, createdNew, hostAdapt } = initWorkspace(projectRoot, {
           projectName,
           defaultTrack: trackRaw,
           hosts,
         });
+
+        const initSummary = [
+          `[SDD Init] Workspace ${createdNew ? 'initialized' : 'updated'} at ${projectRoot} (project: ${config.projectName}, track: ${config.defaultTrack}).`,
+          `  ✓ Project Directory Created: .sdd/ (零污染模式：项目根目录仅生成唯一一个 .sdd/ 文件夹)`,
+          `  ✓ Public Entry Skill Registered: ${hostAdapt.globalSkillDirs.map((d) => `${d}/sdd/SKILL.md`).join(', ')} (内部 10 个阶段子 Skill 已黑盒封装在 CLI 内，按阶段动态下发)`,
+          ...(hostAdapt.updatedHostFiles.length > 0
+            ? [`  ✓ Optional Host Adapters: ${hostAdapt.updatedHostFiles.join(', ')}`]
+            : []),
+          `  ✓ Ready-to-run SDD Commands in this project:`,
+          `      1. sdd start "<需求标题>"        (开启新需求变更并生成 .sdd/changes/<id>/01-explore-and-req.md)`,
+          `      2. sdd next                     (查询当前阶段、需加载的全局 Skill 与最小上下文切片)`,
+          `      3. sdd check [--run-verify]     (检查阶段产物完整性、RTM 需求覆盖率与 Git 越界雷达)`,
+          `      4. sdd note --decision "..."    (记录架构决策或 --dead-end 踩坑死路到 context-digest.md)`,
+          `      5. sdd advance [--approve]      (推进阶段或任务卡微循环 code -> test -> review)`,
+        ].join('\n');
 
         printOutput(
           asJson,
@@ -159,8 +201,9 @@ function runCli(): void {
             code: createdNew ? 'INITIALIZED' : 'UPDATED',
             root: projectRoot,
             config,
+            hostAdapt,
           },
-          `[SDD Init] Workspace ${createdNew ? 'initialized' : 'updated'} at ${projectRoot} (project: ${config.projectName}, track: ${config.defaultTrack}).`
+          initSummary
         );
         process.exitCode = 0;
         break;
