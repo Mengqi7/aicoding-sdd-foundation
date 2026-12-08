@@ -1,0 +1,18 @@
+{
+  "schemaVersion": "1.0",
+  "projectName": "order-service",
+  "defaultTrack": "standard",
+  "activeChangeId": "feat-order-export",
+  "commands": {
+    "test": "npm test",
+    "typecheck": "npm run typecheck",
+    "lint": "npm run lint",
+    "build": "npm run build"
+  },
+  "hosts": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot"
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "1.0",
+  "changeId": "feat-order-export",
+  "title": "User Order CSV Export",
+  "track": "standard",
+  "stage": "implement",
+  "approvalStatus": "approved",
+  "activePhase": 1,
+  "activeTaskId": "T01",
+  "stages": {
+    "explore_clarify": {
+      "status": "done",
+      "artifact": "01-explore-and-req.md",
+      "approvedAt": "2026-12-08T06:01:41.294Z"
+    },
+    "design": {
+      "status": "done",
+      "artifact": "02-design.md",
+      "approvedAt": "2026-12-08T06:01:54.447Z"
+    },
+    "decompose": {
+      "status": "done",
+      "artifact": "03-tasks.md",
+      "approvedAt": "2026-12-08T06:01:55.095Z"
+    },
+    "implement": {
+      "status": "doing"
+    },
+    "verify": {
+      "status": "todo",
+      "artifact": "04-verify-report.md"
+    },
+    "archive": {
+      "status": "todo",
+      "artifact": "05-summary.md"
+    }
+  },
+  "tasks": [
+    {
+      "id": "T01",
+      "phase": 1,
+      "title": "订单导出参数校验与 DTO 定义",
+      "file": "tasks/T01-order-export-dto.md",
+      "dependsOn": [],
+      "writeScope": [
+        "src/models/orderExportDto.ts",
+        "tests/orderExportDto.test.ts"
+      ],
+      "verifyCmd": "npm test -- tests/orderExportDto.test.ts",
+      "status": "doing",
+      "subSteps": {
+        "code": "doing",
+        "test": "todo",
+        "review": "todo"
+      }
+    }
+  ],
+  "updatedAt": "2026-12-08T06:01:55.099Z"
+}

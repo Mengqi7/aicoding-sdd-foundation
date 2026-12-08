@@ -1,6 +1,0 @@
-{
-  "simulation": true,
-  "allowedExecutables": ["node"],
-  "requireActualReports": true,
-  "skipIsFailure": true
-}

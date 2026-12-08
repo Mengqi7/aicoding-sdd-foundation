@@ -1,19 +1,30 @@
-# 任务卡模板
+---
+id: T01
+phase: 1
+title: <简明任务名称>
+dependsOn: []
+writeScope:
+  - src/example.ts
+  - tests/example.test.ts
+verifyCmd: npm test -- tests/example.test.ts
+---
 
-> 四要素（运行入口 / 断言 / 证据 / 来源）缺一不可。
-> `改动范围` 与 `批次` 决定「能不能并行、会不会跑偏」。
+# Task T01: <简明任务名称>
 
-## <需求ID>-T<n> <任务标题>
+## 1. Goal & Requirement Mapping
+- **Covers Requirements**: `REQ-01`
+- **Target Outcome**: 一句话说明本卡完成后达成的可验证效果。
 
-- 来源：<FR-xx>
-- 优先级：P0 / P1 / P2
-- 批次：W1
-- 状态：todo            <!-- todo | doing | done | blocked -->
-- 运行入口：<可单独执行的命令/路由/测试文件>
-- 前置数据：<需要的数据/账号/环境>
-- 断言：<什么现象算成功，可观察、可区分对错>
-- 证据：<交付什么证明：响应体 / 日志 / 截图>
-- 证据产出：.sdd/evidence/<任务ID>/
-- 改动范围：<逗号分隔的白名单 glob，如 src/modules/auth/**, tests/auth/**>
-- 依赖：<前置任务ID 或 无>
-- 阻塞原因：<仅状态为 blocked 时填>
+## 2. Context & Contract References
+- **Read Scope**: `src/existing.ts`, `.sdd/changes/<id>/02-design.md#Section-3`
+- **Key Contract**: 简述需要遵守的函数签名、接口字段或状态约束。
+
+## 3. Implementation Steps
+1. ...
+2. ...
+
+## 4. Verification & Test Cases
+- **Command**: `npm test -- tests/example.test.ts`
+- **Required Cases**:
+  - [ ] Happy path: ...
+  - [ ] Edge / Error case: ...

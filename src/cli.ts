@@ -1,29 +1,326 @@
 #!/usr/bin/env node
-import { mkdirSync, existsSync, writeFileSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+/**
+ * @file src/cli.ts
+ * @description Unified CLI entry point for `aicoding-sdd-foundation` (`sdd init / start / next / check / note / advance`).
+ *              Supports both human-friendly terminal output and `--json` structured output.
+ *              Exit codes: 0 = OK, 1 = Error, 2 = Attention (waiting human approval or soft check warning).
+ */
 
-const args = process.argv.slice(2);
-const command = args[0] ?? 'help';
-function option(name: string): string | undefined {
-  const index = args.indexOf(`--${name}`);
-  return index >= 0 ? args[index + 1] : undefined;
+import { resolve } from 'node:path';
+import {
+  VALID_HOSTS,
+  VALID_STAGES,
+  VALID_TRACKS,
+  type ActionPacket,
+  type CheckReport,
+  type HostType,
+  type StageName,
+  type TrackType,
+} from './core/schema.ts';
+import {
+  initWorkspace,
+  readChangeState,
+  startOrSwitchChange,
+  writeChangeState,
+} from './core/workspace.ts';
+import { advanceWorkflow, computeActionPacket } from './core/navigator.ts';
+import { runSoftCheck } from './core/checker.ts';
+
+interface ParsedCliArgs {
+  command: string;
+  positionals: string[];
+  flags: Record<string, string | boolean>;
 }
-const root = resolve(option('root') ?? process.cwd());
-try {
-  if (command === 'init') {
-    const target = join(root, '.sdd', 'project.json');
-    if (existsSync(target)) throw new Error('ALREADY_INITIALIZED');
-    mkdirSync(join(root, '.sdd', 'changes'), { recursive: true });
-    mkdirSync(join(root, '.sdd', 'policies'), { recursive: true });
-    mkdirSync(join(root, '.sdd', 'local'), { recursive: true });
-    writeFileSync(target, JSON.stringify({ schemaVersion: '4.2.0', name: option('project') ?? 'project', kind: 'cli' }, null, 2) + '\n', { flag: 'wx' });
-    process.stdout.write(JSON.stringify({ ok: true, command, code: 'INITIALIZED', root }) + '\n');
-  } else {
-    process.stdout.write(JSON.stringify({ ok: false, command, code: 'INVALID_COMMAND' }) + '\n');
-    process.exitCode = 2;
+
+function parseArgs(argv: string[]): ParsedCliArgs {
+  const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'help';
+  const rest = argv[0] && !argv[0].startsWith('-') ? argv.slice(1) : argv;
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  for (let i = 0; i < rest.length; i++) {
+    const token = rest[i];
+    if (token.startsWith('--')) {
+      const eqIdx = token.indexOf('=');
+      if (eqIdx !== -1) {
+        const key = token.slice(2, eqIdx);
+        flags[key] = token.slice(eqIdx + 1);
+      } else {
+        const key = token.slice(2);
+        const nextVal = rest[i + 1];
+        if (nextVal !== undefined && !nextVal.startsWith('--')) {
+          flags[key] = nextVal;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else {
+      positionals.push(token);
+    }
   }
-} catch (error) {
-  process.stdout.write(JSON.stringify({ ok: false, command, code: error instanceof Error ? error.message : 'IO_ERROR' }) + '\n');
-  process.exitCode = 3;
+
+  return { command, positionals, flags };
 }
 
+function getStringFlag(
+  flags: Record<string, string | boolean>,
+  name: string
+): string | undefined {
+  const val = flags[name];
+  return typeof val === 'string' ? val : undefined;
+}
+
+
+function formatActionPacketHuman(packet: ActionPacket, headerNote?: string): string {
+  const lines: string[] = [];
+  if (headerNote) {
+    lines.push(`==> ${headerNote}`);
+  }
+  lines.push(
+    `[SDD] Change: ${packet.changeId} | Track: ${packet.track} | Phase: ${packet.activePhase} | Stage: ${packet.stage} (${packet.approvalStatus})`
+  );
+  if (packet.activeTask) {
+    lines.push(
+      `[Task] ${packet.activeTask.id}: ${packet.activeTask.title} | Step: ${packet.activeTask.currentSubStep} | Scope: ${packet.activeTask.writeScope.join(', ')}`
+    );
+  }
+  if (packet.activeSkillPaths.length > 0) {
+    lines.push(`[Load Skills] ${packet.activeSkillPaths.join(', ')}`);
+  }
+  if (packet.requiredContextFiles.length > 0) {
+    lines.push(`[Read Context] ${packet.requiredContextFiles.join(', ')}`);
+  }
+  lines.push(`[Next Action] ${packet.instruction}`);
+  return lines.join('\n');
+}
+
+function formatCheckReportHuman(report: CheckReport): string {
+  const lines: string[] = [];
+  lines.push(
+    `[SDD Check] Change: ${report.changeId} | Stage: ${report.stage} | Status: ${report.ok ? 'PASS' : 'ATTENTION'}`
+  );
+  if (report.issues.length === 0) {
+    lines.push('  ✓ 所有阶段产物与修改范围检查通过。');
+  } else {
+    for (const issue of report.issues) {
+      lines.push(
+        `  [${issue.level.toUpperCase()}: ${issue.code}] ${issue.message}\n    -> 建议: ${issue.suggestion}`
+      );
+    }
+  }
+  return lines.join('\n');
+}
+
+function printOutput(
+  asJson: boolean,
+  jsonPayload: unknown,
+  humanText: string
+): void {
+  if (asJson) {
+    process.stdout.write(JSON.stringify(jsonPayload) + '\n');
+  } else {
+    process.stdout.write(humanText + '\n');
+  }
+}
+
+function runCli(): void {
+  const { command, positionals, flags } = parseArgs(process.argv.slice(2));
+  const asJson = Boolean(flags.json);
+  const projectRoot = resolve(getStringFlag(flags, 'root') ?? process.cwd());
+
+  try {
+    switch (command) {
+      case 'init': {
+        const projectName = getStringFlag(flags, 'project');
+        const trackRaw = getStringFlag(flags, 'track') as TrackType | undefined;
+        if (trackRaw && !VALID_TRACKS.includes(trackRaw)) {
+          throw new Error(`INVALID_TRACK: "${trackRaw}". Must be fast, standard, or epic.`);
+        }
+        const hostsRaw = getStringFlag(flags, 'hosts');
+        const hosts = hostsRaw
+          ? (hostsRaw
+              .split(',')
+              .map((s) => s.trim())
+              .filter((h) => VALID_HOSTS.includes(h as HostType)) as HostType[])
+          : undefined;
+
+        const { config, createdNew } = initWorkspace(projectRoot, {
+          projectName,
+          defaultTrack: trackRaw,
+          hosts,
+        });
+
+        printOutput(
+          asJson,
+          {
+            ok: true,
+            command: 'init',
+            code: createdNew ? 'INITIALIZED' : 'UPDATED',
+            root: projectRoot,
+            config,
+          },
+          `[SDD Init] Workspace ${createdNew ? 'initialized' : 'updated'} at ${projectRoot} (project: ${config.projectName}, track: ${config.defaultTrack}).`
+        );
+        process.exitCode = 0;
+        break;
+      }
+
+      case 'start': {
+        const switchTo = getStringFlag(flags, 'switch');
+        const changeId = getStringFlag(flags, 'id');
+        const trackRaw = getStringFlag(flags, 'track') as TrackType | undefined;
+        if (trackRaw && !VALID_TRACKS.includes(trackRaw)) {
+          throw new Error(`INVALID_TRACK: "${trackRaw}". Must be fast, standard, or epic.`);
+        }
+        const title = positionals.join(' ').trim() || getStringFlag(flags, 'title');
+
+        const state = startOrSwitchChange(projectRoot, {
+          title,
+          changeId,
+          track: trackRaw,
+          switchTo,
+        });
+        const packet = computeActionPacket(projectRoot, state);
+
+        printOutput(
+          asJson,
+          packet,
+          formatActionPacketHuman(
+            packet,
+            switchTo
+              ? `已切换活动变更至 [${state.changeId}]`
+              : `已开启变更 [${state.changeId}: ${state.title}]`
+          )
+        );
+        process.exitCode = 0;
+        break;
+      }
+
+      case 'next':
+      case 'status': {
+        const changeId = getStringFlag(flags, 'change');
+        const state = readChangeState(projectRoot, changeId);
+        const packet = computeActionPacket(projectRoot, state);
+        printOutput(asJson, packet, formatActionPacketHuman(packet));
+        process.exitCode = 0;
+        break;
+      }
+
+      case 'check': {
+        const changeId = getStringFlag(flags, 'change');
+        const runVerify = Boolean(flags['run-verify']);
+        const { report, exitCode } = runSoftCheck(projectRoot, {
+          changeId,
+          runVerify,
+        });
+        printOutput(asJson, report, formatCheckReportHuman(report));
+        process.exitCode = exitCode;
+        break;
+      }
+
+      case 'note': {
+        const changeId = getStringFlag(flags, 'change');
+        const decision = getStringFlag(flags, 'decision');
+        const deadEnd = getStringFlag(flags, 'dead-end');
+        const handoff = getStringFlag(flags, 'handoff');
+
+        if (!decision && !deadEnd && !handoff) {
+          throw new Error(
+            'MISSING_NOTE_CONTENT: Provide at least one of --decision, --dead-end, or --handoff.'
+          );
+        }
+
+        const state = readChangeState(projectRoot, changeId);
+        writeChangeState(projectRoot, state, { decision, deadEnd, handoff });
+
+        printOutput(
+          asJson,
+          {
+            ok: true,
+            command: 'note',
+            changeId: state.changeId,
+            recorded: {
+              decision: Boolean(decision),
+              deadEnd: Boolean(deadEnd),
+              handoff: Boolean(handoff),
+            },
+          },
+          `[SDD Note] 已将工程记忆追加至 .sdd/changes/${state.changeId}/context-digest.md。`
+        );
+        process.exitCode = 0;
+        break;
+      }
+
+      case 'advance': {
+        const changeId = getStringFlag(flags, 'change');
+        const approve = Boolean(flags.approve);
+        const nextPhase = Boolean(flags['next-phase']);
+        const skipTo = getStringFlag(flags, 'skip-to') as StageName | undefined;
+        const backTo = getStringFlag(flags, 'back-to') as StageName | undefined;
+        const reason = getStringFlag(flags, 'reason');
+
+        if (skipTo && !VALID_STAGES.includes(skipTo)) {
+          throw new Error(`INVALID_STAGE: "${skipTo}".`);
+        }
+        if (backTo && !VALID_STAGES.includes(backTo)) {
+          throw new Error(`INVALID_STAGE: "${backTo}".`);
+        }
+
+        const res = advanceWorkflow(projectRoot, {
+          changeId,
+          approve,
+          nextPhase,
+          skipTo,
+          backTo,
+          reason,
+        });
+
+        printOutput(
+          asJson,
+          res,
+          formatActionPacketHuman(res.packet, res.message)
+        );
+        process.exitCode = res.exitCode;
+        break;
+      }
+
+      case 'help':
+      case '--help':
+      case '-h': {
+        const helpText = `SDD Lightweight Harness CLI (aicoding-sdd-foundation)
+Usage:
+  sdd init [--project <name>] [--track <fast|standard|epic>] [--hosts <claude,codex,cursor,copilot>] [--json]
+  sdd start "<title>" [--id <change-id>] [--track <fast|standard|epic>] [--switch <change-id>] [--json]
+  sdd next [--change <change-id>] [--json]
+  sdd check [--run-verify] [--change <change-id>] [--json]
+  sdd note [--decision "..."] [--dead-end "..."] [--handoff "..."] [--change <change-id>] [--json]
+  sdd advance [--approve] [--next-phase] [--skip-to <stage>] [--back-to <stage>] [--reason "..."] [--change <change-id>] [--json]`;
+        printOutput(asJson, { ok: true, command: 'help', usage: helpText }, helpText);
+        process.exitCode = 0;
+        break;
+      }
+
+      default: {
+        printOutput(
+          asJson,
+          { ok: false, command, code: 'INVALID_COMMAND', message: `Unknown command: ${command}` },
+          `[SDD Error] Unknown command "${command}". Run "sdd help" for usage.`
+        );
+        process.exitCode = 1;
+        break;
+      }
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const code = message.includes(':') ? message.split(':')[0].trim() : 'CLI_ERROR';
+    printOutput(
+      asJson,
+      { ok: false, command, code, message },
+      `[SDD Error] ${message}`
+    );
+    process.exitCode = 1;
+  }
+}
+
+runCli();

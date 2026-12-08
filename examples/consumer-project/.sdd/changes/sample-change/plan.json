@@ -1,1 +1,0 @@
-{"simulation":true,"changeId":"sample-change","tasks":[{"id":"sample-task","outcome":"有效输入结果与非法输入拒绝","status":"NOT_RUN"}],"checks":[{"id":"sample-check","expected":"有效/边界/不覆盖","status":"NOT_RUN"}]}
