@@ -1,85 +1,61 @@
 ---
 name: sdd-explore
-description: SDD Stage 1A（存量代码探索与影响面测绘）专家技能。在 SDD 流程处于 explore_clarify 阶段前半段时加载。负责读取或初始化项目长效画像（project-context.md）、精准扫描存量代码入口与两跳调用链（Consumers/Providers）、盘点可复用资产、评估变更复杂度并给出弹性轨道建议（fast/standard/epic）。
+description: SDD Stage 1A（存量代码探索与影响面测绘）专家技能。在 explore_clarify 阶段前半段加载。负责维护项目画像（project-context.md）、扫描两跳调用链（Upstream Consumers / Downstream Providers）、探查存量可测性与历史包袱，并给出轨道建议（fast/standard/epic）。
 ---
 
-# `sdd-explore` — 存量代码探索与影响面测绘专家技能
+# `sdd-explore` — 存量探索、可测性侦察与影响面测绘规程
 
-> **核心使命**：彻底消灭 AI Coding 中“不看存量代码凭空瞎写、重复造轮子、改了一处崩了三处上下游”的顽疾。在写任何方案或代码之前，先把存量代码的真实地图画出来。
-
----
-
-## 一、 最小输入切片（Required Context Inputs）
-
-执行本技能时，优先且仅读取以下输入（不要全仓盲目 `cat` 所有文件）：
-1. 用户的原始需求描述。
-2. `.sdd/project-context.md`（项目级长效画像）。
-3. `.sdd/changes/<changeId>/context-digest.md`。
-4. 项目根目录配置文件（仅在 `.sdd/project-context.md` 尚未填写实质内容时读取，如 `package.json`、`pom.xml`、`pyproject.toml`、`tsconfig.json`）。
+## 一、 最小输入切片
+1. 用户原始需求描述。
+2. `.sdd/project-context.md` 与 `.sdd/changes/<changeId>/context-digest.md`。
+3. 工程描述文件（仅在画像未初始化时按需读取：`package.json`、`pom.xml`、`build.gradle(.kts)`、`pyproject.toml`、`go.mod`、`Cargo.toml`、`Makefile` 及静态规范配置如 ESLint / Checkstyle / CodeCheck / Ruff / Mypy）。
 
 ---
 
-## 二、 标准执行步骤（Step-by-Step Methodology）
+## 二、 执行步骤与存量工程（Brownfield）四必查
 
-### Step 1：检查并维护项目长效画像（`.sdd/project-context.md` —— 防冷启动盲扫）
-- 读取 `.sdd/project-context.md`。
-- **如果里面仍是默认占位符**：先花 1 分钟查看项目根目录结构与包管理文件，将真实的 **Tech Stack（语言/框架/版本）、Directory Layout（核心目录职责）、Standard Verification Commands（单测/类型检查/Lint命令）、Global Coding Redlines（既有命名与分层约定）** 写入 `.sdd/project-context.md`。
-- **如果里面已有实质内容**：直接复用其结论，跳到 Step 2 做针对本次需求的增量探索！
+### Step 1：校准 `.sdd/project-context.md`（杜绝假命令与冷启动盲扫）
+- 若仍是默认占位符：快速核实语言/框架版本、模块边界、**真实存在的构建与单文件快速测试命令**（如 `node --test path`、`mvn test -Dtest=X`、`pytest path -k expr`、`go test ./pkg/...`）及是否已初始化 Git，如实写入 `.sdd/project-context.md`（严禁凭猜测写入不存在的 `npm run lint`）。
+- 若为空白新建工程（Greenfield）：如实标注“当前为空工程，技术栈与验证命令待澄清与设计阶段锁定”。
 
-### Step 2：精准定位变更入口（Entrypoints Identification）
-- 使用 `grep` / `glob` / `lsp` 搜索与用户需求关键词（路由路径、实体名、组件名、错误码、函数名）直接相关的存量文件。
-- 列出 **1~5 个最核心的切入点文件及精确符号名（函数/类/组件）**。
+### Step 2：定位切入点与两跳调用链（2-Hop Call Graph）
+1. 用 `lsp` / `grep` / `glob` 定位 **1~5 个核心切入点（文件 + 精确类/函数符号）**。
+2. **上游调用方（Upstream Consumers）**：谁在调用它？改动签名或返回结构会影响哪些 Controller / 页面 / RPC 调用方？
+3. **下游依赖方（Downstream Providers）**：它依赖哪些 Service / DAO / 表结构 / 缓存键 / 外部配置？
 
-### Step 3：测绘两跳调用链（2-Hop Call Graph Mapping）
-针对 Step 2 找到的核心目标模块，必须向上、向下各查清一跳：
-1. **上游调用方（Upstream Consumers —— 谁在调它？）**：
-   哪些 Controller、页面组件、定时任务或外部接口在调用该模块？如果修改它的入参或返回值，哪些上游文件会受影响？
-2. **下游依赖方（Downstream Providers —— 它依赖谁？）**：
-   它调用了哪些 Service、DAO/Repository、数据库表、缓存键、第三方 SDK 或全局配置？
-
-### Step 4：盘点可复用资产（Reusable Assets Inventory —— 严禁重复造轮子）
-在存量代码中寻找并列出本次需求**必须直接复用**的现有设施：
-- 公共工具函数（如日期处理、路径归一化、加密、分页封装）
-- 统一异常处理类、错误码枚举、日志记录器
-- 现有鉴权装饰器 / 中间件
-- 现有前端公共组件、Store 模块或 API 请求封装
-
-### Step 5：复杂度评估与轨道推荐（Track Recommendation）
-根据探索出的真实影响面，按以下客观标尺给出轨道建议：
-- **`fast`（轻量快车道）**：改动范围明确且 **≤ 3 个存量文件**，不涉及跨模块重构、不改核心数据表结构、无复杂歧义。
-- **`standard`（标准功能流）**：涉及 **2 ~ 8 张任务卡**体量（如新增完整前后端接口、新增业务模块、中等规模重构）。
-- **`epic`（长任务分期流）**：涉及 **> 8 张任务卡**或跨多个子系统的大型改造，无法在一个阶段内稳妥交付，需分 Phase 里程碑推进。
+### Step 3：盘点存量工程四项基线（Brownfield Readiness Check）
+| 核查维度 | 必须查明的客观事实 |
+| :--- | :--- |
+| **1. 可复用资产** | 现有鉴权注解/中间件、统一异常与错误码、分页/请求封装、公共 UI 组件（严禁重复造轮子）。 |
+| **2. 目标模块可测性** | 目标代码已有单测，还是强耦合 DB/全局单例的零单测遗留代码？单文件测试能否在数秒内独立跑通？ |
+| **3. 历史双轨包袱** | 仓库内若新旧两套写法并存（如旧回调 vs 新 async、旧 XML vs 新注解），明确本次应跟随的新规范。 |
+| **4. 复杂度与轨道** | `fast`（≤3 个存量文件小改且无歧义） \| `standard`（2~6 张卡单期闭环） \| `epic`（>6 张卡、新建全栈工程或跨子系统改造）。 |
 
 ---
 
-## 三、 标准输出契约（Output Contract）
+## 三、 标准输出契约（写入 `01-explore-and-req.md` 第 1 部分）
 
-将探索结果写入 `.sdd/changes/<changeId>/01-explore-and-req.md` 的 **`## Part 1: Codebase Exploration & Impact Analysis`** 章节，严格包含以下结构：
+严格按工作区 `artifactLanguage` 统一语言（`zh-CN` 用纯中文标题，`en` 用 `## Part 1: Codebase Exploration & Impact Analysis` / `Upstream Consumers` / `Downstream Providers`，严禁中英混排）：
 
 ```markdown
-## Part 1: Codebase Exploration & Impact Analysis
-### 1.1 Existing Entrypoints & Call Chain (2-Hop)
-- **Entrypoints**:
-  - `path/to/file.ts#symbolName` — 职责说明
-- **Upstream Consumers (谁调用它)**:
-  - `path/to/caller.ts#callerFn` — 调用方式与受影响点
-- **Downstream Providers (它依赖谁)**:
-  - `path/to/dep.ts#depFn` — 依赖的数据表/服务/工具
+## 第 1 部分：存量探索与影响面
+### 1.1 入口与上下游调用链
+- **切入点**：`path/to/file#symbol` — 职责说明（空工程写明无存量入口）
+- **上游调用方**：`path/to/caller#fn` — 调用方式与影响点
+- **下游依赖方**：`path/to/dep#fn` — 依赖的表、服务或配置
 
-### 1.2 Reusable Assets (严禁重复造轮子)
-- `path/to/util.ts#helper` — 在本次变更中用于...
+### 1.2 可复用资产
+- `path/to/helper` — 复用点及目标模块现有单测基线说明
 
-### 1.3 Complexity Assessment & Recommended Track
-- **Recommended Track**: `fast` | `standard` | `epic`
-- **Reason**: 预计涉及 N 个文件變更，属于...
+### 1.3 复杂度与推荐轨道
+- **推荐轨道**：`fast` | `standard` | `epic`
+- **评估理由**：涉及模块范围、可测性现状与卡片规模预估
 ```
 
-完成 Part 1 后，**无缝衔接加载或执行 `sdd-clarify` Skill**，继续完成同一份文档的 `Part 2`。
+完成后无缝衔接执行 `sdd-clarify` 补全第 2 部分。
 
 ---
 
-## 四、 防跑偏红线与自检清单（Anti-Patterns & Self-Check）
-
-- ❌ **红线 1（严禁动代码）**：在 `explore_clarify` 阶段**绝对禁止修改任何业务源码文件**！此时只做只读侦察。
-- ❌ **红线 2（严禁编造路径）**：报告中写出的每一个文件路径和函数名，都必须是你刚刚通过 `read` / `grep` / `glob` 亲眼确认存在于仓库中的真实路径，严禁凭幻觉臆造。
-- ❌ **红线 3（严禁浅尝辄止）**：不能只搜到一个文件名就停下，必须打开核心文件确认其真实的入参、返回值和上下游引用。
+## 四、 停机红线
+- ❌ 探索阶段严禁修改任何业务源码文件。
+- ❌ 严禁编造未通过工具亲眼核实的文件路径、类名或脚本命令。

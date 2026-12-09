@@ -1,9 +1,9 @@
-# 03. Task Decomposition & RTM: <Change Title>
+# 03. 任务拆解与追溯矩阵: <需求标题>
 
-## 1. Phase & Dependency Plan
-- **Phase 1**: Core implementation & unit tests
+## 1. 分期与依赖计划
+- 当前期范围、后续期规划与各期独立验收出口：...
 
-## 2. Requirement Traceability Matrix (RTM)
-| Requirement ID | Covered By Task ID(s) | Verification Method |
+## 2. 需求追溯矩阵
+| 需求编号 | 直接验收卡片（或 Epic 延期标记） | 验证方法 |
 | :--- | :--- | :--- |
-| REQ-01 | T01 | Unit test |
+| ... | ... | ... |

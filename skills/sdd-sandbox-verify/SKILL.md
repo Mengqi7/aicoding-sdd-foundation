@@ -1,84 +1,64 @@
 ---
 name: sdd-sandbox-verify
-description: SDD Stage 5（本地沙箱真实环境拉起与端到端实证）专家技能。当所有任务卡（或当前 Phase 任务卡）完成微循环、进入 verify 阶段时加载。负责运行全量回归测试与静态检查，并在本地真实沙箱环境（临时目录/真实子进程/本地服务进程/浏览器探测）中端到端验证每个 [REQ-x] 需求场景，将实测输出写入 04-verify-report.md。
+description: SDD Stage 5（本地沙箱安全实证与分期验收报告）专家技能。当本阶段全部任务卡完成微循环进入 verify 阶段时加载。负责在隔离数据源安全前提下运行全量回归与本地运行探测，严分本期结论与整体交付边界写入 04-verify-report.md。
 ---
 
-# `sdd-sandbox-verify` — 本地沙箱环境验证与端到端实证专家技能
+# `sdd-sandbox-verify` — 沙箱安全实证、三级探测阶梯与验收规程
 
-> **核心使命**：彻底消灭 AI Coding **“单测全绿、一跑就崩（最后一公里烂尾交付）”** 的顽疾。单元测试通过只代表局部函数没写错，本技能要求在交付给用户之前，必须在**本地真实运行环境或隔离沙箱中把软件真正跑起来**，用真实的命令行调用、真实的 HTTP 请求或真实的页面渲染证据说话！
-
----
-
-## 一、 最小输入切片（Required Context Inputs）
-
-1. `.sdd/project-context.md`（获取项目的全量构建、类型检查、Lint 与启动命令）。
-2. `.sdd/changes/<changeId>/context-digest.md`。
-3. `.sdd/changes/<changeId>/01-explore-and-req.md`（重点核对 `2.2 Acceptance Scenarios [REQ-01..N]` 与 `2.3 Non-Goals`）。
-4. `.sdd/changes/<changeId>/04-verify-report.md`。
+## 一、 最小输入切片
+1. `.sdd/project-context.md`（获取真实构建、静态检查与测试套件命令）。
+2. `context-digest.md`、`01-explore-and-req.md`（逐条核对 `[REQ-01..N]`）及 `04-verify-report.md`。
 
 ---
 
-## 二、 标准执行步骤（Step-by-Step Methodology）
+## 二、 数据源安全红线与三级实证探测阶梯
 
-### Step 1：全量回归与静态门禁检查（Full-Suite Regression & Static Gates）
-单卡测试只跑了局部文件，进入 Stage 5 的第一件事是确认**本次变更没有改坏存量系统的任何功能**：
-1. 运行项目配置的类型检查 / 编译命令（如 `npm run typecheck` / `npm run build` / `mvn test-compile`）。
-2. 运行全量测试套件（如 `npm test` / `pytest`）。
-3. 若发现任何存量测试被改坏（Regression），立即定位修复并重新跑通全量测试。
+### Step 1：全量回归与静态编译门禁
+运行项目真实存在的编译/类型检查与回归测试套件（如 `npm test`、`mvn test-compile`、`pytest`、`go test ./...`），确保本次变更未破坏任何存量模块。
 
-### Step 2：按项目形态执行“本地沙箱实况探测”（Live Sandbox Probe）⭐
-根据项目的实际交付物形态，选择对应的本地沙箱实证方式（**严禁只跑单测代替端到端实证**）：
+### Step 2：沙箱实况探测（Live Sandbox Probe —— 安全隔离第一！）
+> ⚠️ **存量工程 P0 安全铁律**：在拉起任何后端或全栈服务进程前，**必须确认数据库、缓存与外部写接口已指向独立临时库 / 内存库 / Test Profile**，**严禁默认直连团队共享开发库、测试库或生产中间件发送会产生脏数据的写请求**！
 
-| 项目交付形态 | 标准本地沙箱实证方法（Live Probe Protocol） |
-| :--- | :--- |
-| **1. CLI 工具 / 脚本 / SDK 库** | • 创建独立的系统临时沙箱目录（如 `mktemp` / `os.tmpdir()`），或使用真实子进程调用 CLI 入口（如 `node src/cli.ts ...`）。<br>• 依次执行正常参数命令与非法/边界参数命令，捕获并核对真实的 `stdout`、`stderr`、生成的文件内容及退出码（Exit Code）。<br>• 验证完毕后清理临时沙箱目录。 |
-| **2. 后端 API / 微服务** | • 在本地测试端口或沙箱容器中拉起服务进程（注意设置超时或后台受控启动）。<br>• 使用 `curl` / 测试客户端发送真实的 HTTP/RPC 请求（覆盖 `01-explore-and-req.md` 中的正常请求与异常请求）。<br>• 核对返回的真实 HTTP 状态码、响应 JSON 体及落盘/测试库状态。<br>• **探测完毕后必须干净停止（Kill）本地拉起的测试服务进程，不留僵尸进程！** |
-| **3. 前端 Web 页面 / 全栈应用** | • 运行生产构建（`npm run build`）确认无打包语法错误。<br>• 拉起本地预览服务（Dev/Preview Server），使用浏览器自动化工具或页面探测检查目标路由是否正常渲染、控制台有无运行时 `ReferenceError / TypeError` 报错、5 大界面交互状态是否符合设计。 |
+按项目形态与环境条件依次采用三级实证阶梯：
+1. **一级（首选：隔离进程端到端探测）**：
+   - CLI / 库：在系统临时目录通过真实子进程验证正常与异常参数、退出码及产出文件，测完清理临时目录。
+   - API / 全栈：使用临时数据库与本地动态回环端口拉起服务（前端先跑生产构建确认零打包错误），发送真实请求或无头浏览器探测，**验证完毕必须干净终止测试进程，不留僵尸进程**。
+2. **二级（受内网注册中心/外部中间件限制的存量微服务）**：
+   - 执行真实编译打包 + 框架级进程内集成切片实测（如 Spring `@SpringBootTest` + H2/Testcontainers + `MockMvc`、FastAPI `TestClient`），严禁为强行本地裸启去篡改线上配置。
+3. **三级（本机无法模拟的外部三方硬件/网关）**：
+   - 严禁编造假终端输出！诚实标注 `[VERIFICATION_LIMIT]`，说明本机已验证边界并给出测试环境联调复现命令。
 
-### Step 3：逐条核对 `[REQ-01..N]` 验收场景闭合表
-对照 `01-explore-and-req.md` 中的每一条 `[REQ-x]` 场景，确认每一条都有对应的**实测命令 + 真实观察输出**支撑。
-- 若存在因本地缺乏外部生产环境（如第三方支付网关、特定硬件）而无法在本地沙箱实测的项，必须在报告中**诚实标注 `[VERIFICATION_LIMIT]` 及已采用的替代验证范围**，绝对禁止伪造已测过的假输出！
+### Step 3：严格区分“本期验收”与“整项目交付”（防分期 `PASS` 误导）
+- 若属于多期（Epic）项目的中间分期，**严禁只写笼统的 `PASS` 让人误以为整项目已完工**，必须分别列明“本期结论”与“尚未交付/未验证的后续需求”。
 
 ---
 
-## 三、 标准输出契约（Output Contract）
+## 三、 标准输出契约（写入 `04-verify-report.md`）
 
-将实测证据如实写入 `.sdd/changes/<changeId>/04-verify-report.md`：
+按 `artifactLanguage` 统一语言（`zh-CN` 使用纯中文 `## 1.`~`## 3.` 标题；`en` 使用 `Full Suite & Static Checks` / `Live Sandbox Probe`）：
 
 ```markdown
-# 04. Sandbox Verification Report: <Change Title>
+# 04. 本地验收报告: <需求标题>
 
-## 1. Full Suite & Static Checks
-- **Typecheck / Build Command**: `...` ➔ **Result**: Exit 0 (PASS)
-- **Full Unit & Integration Suite**: `npm test` ➔ **Result**: N suites, M tests passed, 0 failed (Exit 0)
+## 1. 验收范围与回归检查
+- **当前期与验收边界**：Phase 1（覆盖 T01~T03；或：单期全量交付）
+- **构建与静态检查**：`...` ➔ 退出码 0
+- **回归测试结果**：`...` ➔ N 项通过，0 失败，0 跳过
 
-## 2. Live Sandbox Probe (本地沙箱端到端实测)
-- **Probe Environment**: 本地临时 Git 沙箱 / 本地服务端口 ...
-- **Executed Commands & Observed Outputs**:
-  1. **[REQ-01] 正常主链路探测**:
-     - Command: `...`
-     - Observed Output: `...` (Exit 0)
-  2. **[REQ-02] 边界/异常探测**:
-     - Command: `...`
-     - Observed Output: `...` (Expected error code verified)
+## 2. 真实运行探测（Live Sandbox Probe）
+- **隔离环境说明**：独立临时目录 / 临时库 / 动态端口（探测后进程与临时文件已清理）
+- **实测命令与观察结果**：
+  1. **`[REQ-01]` 正常链路**：运行 `...`，实际观察到 `...`
+  2. **`[REQ-02]` 边界与异常**：运行 `...`，实际观察到 `...`
 
-## 3. Requirement Traceability & Verification Conclusion
-| Requirement ID | Scenario Summary | Verification Evidence | Verdict |
+## 3. 验收结论
+| 需求编号 | 本期实证摘要 | 本期结果 | 整体交付状态 |
 | :--- | :--- | :--- | :--- |
-| `REQ-01` | ... | 单测 + 沙箱实测 #1 | ✅ PASS |
-| `REQ-02` | ... | 单测 + 沙箱实测 #2 | ✅ PASS |
+| `REQ-01` | 回归单测 + 隔离沙箱实测 | PASS | 已闭环（或：待 Phase 2 页面验收） |
 
-- **Known Verification Limits (如有)**: None
-- **Overall Conclusion**: **PASS**
+- **验证限制**：无（或标注 `[VERIFICATION_LIMIT]` 具体说明）
+- **本期结论**：**PASS（注明本期范围）**
+- **整体交付状态**：整项目已全部验收通过（或：尚余 Phase N 待推进）
 ```
 
-写入完成后：
-1. 运行 `npx sdd check` 确认报告已生成。
-2. 运行 `npx sdd advance`（不带 `--approve`），向用户展示 **《🛑 阶段决策确认卡 4：全量测试与本地沙箱实测验收报告》**，请用户做最终交付确认！
-
----
-
-## 四、 防跑偏红线与自检清单（Anti-Patterns & Self-Check）
-
-- ❌ **红线 1（严禁编造终端输出）**：报告中记录的每一条命令和输出，必须是你刚刚在当前会话中真实运行并看到的输出，严禁凭想象手写假日志！
-- ❌ **红线 2（严禁遗留沙箱垃圾文件或僵尸进程）**：在项目根目录做沙箱探测时，临时生成的文件必须放在系统临时目录或测试完立即清理，保持 `git status` 干净。
+写入后运行 `sdd check`，再运行 `sdd advance`（或 `npx sdd advance`）向用户展示 **《🛑 阶段决策确认卡 4：本期沙箱实测与整体交付进度》** 等待最终确认。

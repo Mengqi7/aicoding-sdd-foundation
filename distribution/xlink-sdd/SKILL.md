@@ -1,7 +1,7 @@
 ---
 name: xlink-sdd
 description: 用于 xHermes 中的需求开发、Bug 修复和 SDD 阶段接续。提供单卡开发导航、上下文记忆和人工确认。
-version: 1.0.0
+version: 3.0.0
 metadata:
   hermes:
     tags: [sdd, xlink, development]

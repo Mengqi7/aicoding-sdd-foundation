@@ -29,6 +29,7 @@
   phase: 1
   title: 核心状态与配置数据结构定义
   dependsOn: []
+  designSections: ["3.2", "4.1"]
   writeScope:
     - src/core/schema.ts
     - tests/schema.test.ts
@@ -84,6 +85,7 @@ export type SubStepName = 'code' | 'test' | 'review';
 export interface SddProjectConfig {
   schemaVersion: '1.0';
   projectName: string;
+  artifactLanguage?: 'zh-CN' | 'en';
   defaultTrack: TrackType;
   activeChangeId: string | null;
   commands: {
@@ -105,6 +107,8 @@ export interface TaskStateItem {
   writeScope: string[];       // 允许修改的文件或目录前缀，如 ["src/core/schema.ts"]
   verifyCmd: string;          // 本卡独立验证命令
   status: ItemStatus;         // 'todo' | 'doing' | 'done' | 'skipped'
+  designSections?: string[];  // 可选：本卡关联的 02-design.md 章节号（如 ["3.2", "4.1"]）
+  verifiedAt?: string;        // 最近一次通过 verifyCmd 实测的 ISO 时间戳凭证
   subSteps: {
     code: ItemStatus;
     test: ItemStatus;
@@ -149,11 +153,22 @@ export interface ActionPacket {
     writeScope: string[];
     verifyCmd: string;
   } | null;
+  artifactLanguage: 'zh-CN' | 'en';
+  taskProgress: {
+    currentPhase: { done: number; registered: number };
+    allRegistered: { done: number; registered: number };
+  };
   /** 当前唯一应该挂载读取的阶段专家 Skill 路径 */
   activeSkillPaths: string[];
+  /** 内联下发的当前阶段专家执行规程（确认门等待期间省略） */
+  activeSkillProtocol?: string;
   /** 当前阶段最小必需读取的上下文文件列表（防上下文爆炸） */
   requiredContextFiles: string[];
-  /** 给 AI Agent 或开发者的明確下一步行动指令摘要 */
+  /** 大设计文档（>8KB）按任务卡精准计算出的推荐行号切片与省略目录提示 */
+  contextSelectors?: string[];
+  /** 当显式请求 --slice 时返回的已切片设计契约正文（含强制置顶 §1 全局红线） */
+  designSlice?: string;
+  /** 给 AI Agent 或开发者的明确下一步行动指令摘要 */
   instruction: string;
   /** 若处于 waiting_human_approval，提示需要人工确认的具体事项 */
   humanCheckpointPrompt: string | null;
@@ -165,11 +180,16 @@ export interface CheckIssue {
   code:
     | 'MISSING_ARTIFACT'
     | 'MISSING_SECTION'
+    | 'UNFILLED_PLACEHOLDER'
     | 'EMPTY_TASKS'
     | 'INVALID_FRONTMATTER'
     | 'UNCOVERED_REQUIREMENT'
+    | 'BROAD_TASK_SCOPE'
+    | 'GIT_SCOPE_UNAVAILABLE'
     | 'OUT_OF_SCOPE_EDIT'
-    | 'VERIFY_CMD_FAILED';
+    | 'FAKE_OR_SKIPPED_TEST'
+    | 'VERIFY_CMD_FAILED'
+    | 'DIGEST_WATERLINE_WARN';
   message: string;
   file?: string;
   suggestion: string;
@@ -200,9 +220,9 @@ export interface CheckReport {
 ### 3.2 各命令详细行为表
 
 #### 1. `sdd init`
-- **语法**：`sdd init [--project <name>] [--track <fast|standard|epic>] [--hosts <claude,codex,cursor,copilot>] [--json]`
-  1. 若 `.sdd/config.json` 不存在，创建 `.sdd/`、`.sdd/changes/`、`.sdd/config.json` 及 `.sdd/project-context.md` 初始模板。
-  2. 若已存在，保持幂等，不覆盖已有配置与变更数据。
+- **语法**：`sdd init [--project <name>] [--track <fast|standard|epic>] [--lang <zh-CN|en>] [--hosts <claude,codex,cursor,copilot>] [--json]`
+  1. 若 `.sdd/config.json` 不存在，创建 `.sdd/`、`.sdd/changes/`、`.sdd/config.json`（默认 `artifactLanguage: "zh-CN"`）及对应语言的 `.sdd/project-context.md` 初始模板。
+  2. 若已存在，保持幂等，不改写既有 Markdown 产物文件；未配置 `artifactLanguage` 的存量项目兼容回退为 `"en"`。
   3. **多宿主插件包实体安装（`hostAdapter.ts`）**：
      - 自动将内置的全套 11 个 `skills/sdd-*/SKILL.md` 安装/同步至目标项目的 `.agents/skills/sdd-*/SKILL.md`。
      - 按 `--hosts` 生成或更新宿主引导区块（`AGENTS.md`、`CLAUDE.md`、`.github/copilot-instructions.md`、`.cursor/rules/sdd.mdc`），并为 Claude Code 生成 `.claude/commands/sdd-*.md` 快捷斜杠命令，严格使用 `<!-- SDD-FOUNDATION-START/END -->` 标记包裹，绝不破坏用户原有规则。
@@ -248,20 +268,17 @@ export interface CheckReport {
 - **语法**：`sdd note [--decision "<决策内容>"] [--dead-end "<死路警示>"] [--handoff "<交接说明>"] [--json]`
 - **行为**：将传入的条目追加到 `context-digest.md` 对应的 `## 1. Key Decisions`、`## 2. Dead-ends` 或 `## 3. Open Notes / Next Handoff` 段落中，同时根据最新 `state.json` 刷新顶部的 `GENERATED` 区块。
 
-#### 6. `sdd advance`（阶段与单卡微循环推进器）
-- **语法**：`sdd advance [--approve] [--next-phase] [--skip-to <stage>] [--back-to <stage>] [--reason "<原因>"] [--json]`
-- **流转状态机规则**：
-  1. **常规阶段完成起草（需人工确认门）**：
-     当处于 `explore_clarify`、`design`、`decompose` 或 `verify` 且 `approvalStatus === "working"` 时，不带 `--approve` 调用 `sdd advance`，会将 `approvalStatus` 切换为 `"waiting_human_approval"`，提示 AI 向用户输出《阶段决策确认卡》。
-  2. **人工确认放行（`--approve`）**：
-     用户确认后，AI 调用 `sdd advance --approve`，将当前阶段标为 `done`，记录 `approvedAt`，并根据 `track` 切换到下一阶段（如 `fast` 轨道从 `explore_clarify` 确认后直接跳过 `design`，进入单卡生成与 `implement`）。
-  3. **`implement` 阶段单卡微循环推进**：
-     在 `implement` 阶段内部，每次调用 `sdd advance` 按序推进当前任务卡的微循环：
-     `subSteps.code (doing -> done)` ➔ `subSteps.test (doing -> done)` ➔ `subSteps.review (doing -> done)` ➔ 当前任务卡 `T_i` 标为 `done`，自动将 `activeTaskId` 指向下一张待办卡 `T_{i+1}`（所有卡均 `done` 后进入 `verify` 阶段）。
-  4. **长任务分期滚动推进（`--next-phase` —— Epic Track 专用闭环）**：
-     当 `track === "epic"` 完成当前 `activePhase` 的所有任务卡（处于 `implement` 末卡或 `verify` 阶段）且还有后续 Phase 待拆解开发时，调用 `sdd advance --next-phase` 会将 `activePhase` 递增（`N -> N+1`），并将阶段切回 `decompose`（`approvalStatus = "working"`），引导 AI 滚动拆解并执行下一期（Phase N+1）的任务卡！
-  5. **弹性跳步（`--skip-to`）与回退重规划（`--back-to`）**：
-     任何时候传入 `--skip-to <stage>` 或 `--back-to <stage>`（需附带 `--reason`），直接跳转到目标阶段并将原因记入 `context-digest.md`。
+#### 6. `sdd advance`（守卫式阶段与单卡微循环推进器）
+- **语法**：`sdd advance [--approve] [--run-verify] [--next-phase] [--skip-to <stage>] [--back-to <stage>] [--force --reason "<原因>"] [--json]`
+- **流转与门禁规则**：
+  1. **常规阶段完成起草（人工确认门）**：在 `explore_clarify`、`design`、`decompose` 或 `verify` 调用 `sdd advance` 切换为 `waiting_human_approval`（Exit 2）；其中 `decompose` 自动同步任务卡并校验 `REQ-*` 覆盖率，存在孤儿需求或错误时拦截提示。
+  2. **人工确认放行（`--approve`）**：仅在进入 `waiting_human_approval` 且用户确认后放行进入下一阶段。
+  3. **`implement` 单卡微循环与防篡改锁**：按 `code -> test -> review -> done` 推进；支持 `sdd advance --run-verify` 执行验证并写入 `verifiedAt`；在 `review -> done` 完成前自动拦截 `OUT_OF_SCOPE_EDIT`（含篡改前序已锁卡片文件）与 `FAKE_OR_SKIPPED_TEST` 错误（除非传入 `--force --reason` 留痕放行），通过后锁定本卡文件哈希快照。
+  4. **分期滚动（`--next-phase`）与跳步/回退（`--skip-to` / `--back-to`）**：本期完成验收与归档后可通过 `--next-phase` 进入下一期拆卡；`--back-to` 仅允许回退至当前或前序阶段。
+
+#### 7. `sdd handoff`（无状态跨会话/跨宿主接力胶囊）
+- **语法**：`sdd handoff [--note "<交接说明>"] [--change <change-id>] [--json]`
+- **行为**：不新增磁盘状态文件，实时汇总当前阶段/任务卡坐标、工作区未提交文件边界归属、`context-digest.md` 记忆及精确读取选择器，生成 40~60 行防重交接提示包供新会话一键恢复。
 
 ---
 

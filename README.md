@@ -53,17 +53,29 @@ flowchart LR
 
 ---
 
-## 四、 极简 CLI 命令一览（Phase 1 实施目标）
+## 四、 OpenSpec 同款丝滑对话动作 + 硬核 CLI 命令一览（v3.0）
 
-```bash
-npx sdd init                           # 初始化 .sdd/ 配置及宿主适配引导壳（Claude/Codex/Cursor/Copilot）
-npx sdd start "<需求标题>"              # 开启新变更，初始化状态与记忆胶囊，引导进入 Explore 阶段
-npx sdd next [--json]                  # 【核心导航】返回当前阶段、应读取的单个 Skill 及最小上下文文件切片
-npx sdd check [--json]                 # 【软检核雷达】检查阶段产物完整性 + Git 实际改动是否越出当前任务卡范围
-npx sdd note --decision "..." --dead-end "..."  # 记录核心决策与“已排除的死路”，防止上下文压缩后失忆重踩坑
-npx sdd advance [--approve]            # 推进单卡微循环或阶段流转（关键节点经人工确认后 --approve 放行）
+### 1. 在任意 AI 编程助手中（支持 OMP、Claude、Codex、Cursor、Copilot、CodeBuddy、Trae、Cline、Gemini 等 21+ 工具）：
+```text
+/sdd-explore                # 1. 自由探索：阅读存量代码与活体规格、探讨方案，不建空壳目录
+/sdd-propose add-audit-log  # 2. 一键立项：一步生成需求+增量规格+精炼设计+原子任务卡（编码前仅审 1 次！）
+/sdd-apply                  # 3. 流式实现：逐卡编码 + 真单测 + sha256 防篡改快照一键打卡
+/sdd-archive                # 4. 合并归档：自动将增量规格合入 .sdd/specs/ 活体规格库并迁入 changes/archive/
 ```
+*(注：Claude / CodeBuddy / Gemini / Lingma 亦支持 `/sdd:propose` 命名空间语法；OpenAI Codex 使用 `$sdd-propose`。)*
 
+### 2. 终端 CLI 命令一览：
+```bash
+sdd init [--tools <omp,claude,cursor...|all>] [--lang zh-CN|en]  # 初始化并自动探测当前仓库 AI 助手
+sdd update [--tools <list|all>]               # 一键刷新全局与项目内所有 AI 工具的技能与斜杠命令
+sdd propose "<标题>" [--id <slug>] [--finish] # 一键创建提案骨架，起草完毕后 --finish 进入唯一一次审核门
+sdd done [T01] [--run-verify]                 # 单卡一键执行真测、反假测扫描、sha256 快照锁卡并勾选 [x]
+sdd list [--specs] [--archived]               # 查看进行中变更进度、历史归档或 .sdd/specs/ 活体规格库
+sdd show [change-or-spec]                     # 查看指定变更详情或某个领域规格的全部需求条目
+sdd sync / sdd archive [id]                   # 将增量规格合并进 .sdd/specs/，或一键合并并迁入 changes/archive/
+sdd next [--slice] / sdd check [--run-verify] # 获取精确上下文章节切片，或运行越界与假测检核
+sdd note / sdd handoff / sdd doctor           # 记录死路记忆、导出跨窗口恢复胶囊、诊断工作区健康度
+```
 
 ## xLink / xHermes 自包含适配包
 

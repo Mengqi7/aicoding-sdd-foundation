@@ -1,23 +1,19 @@
-# 04. Sandbox Verification Report: <Change Title>
+# 04. 本地验收报告: <需求标题>
 
-## 1. Full Suite & Static Checks
-- **Typecheck / Build Command**: `...` ➔ **Result**: Exit 0 (PASS)
-- **Full Unit & Integration Suite**: `npm test` ➔ **Result**: (记录真实运行通过的套件与用例数)
+## 1. 验收范围与回归检查
+- **当前期与验收边界**：...
+- **类型检查 / 构建命令与结果**：...
+- **回归测试命令与用例统计**：...
 
-## 2. Live Sandbox Probe (本地沙箱端到端实测)
-- **Probe Environment**: ...
-- **Executed Commands & Observed Outputs**:
-  1. **[REQ-01] 正常主链路探测**:
-     - Command: `...`
-     - Observed Output: `...`
-  2. **[REQ-02] 边界/异常探测**:
-     - Command: `...`
-     - Observed Output: `...`
+## 2. 真实运行探测
+- **隔离运行环境**：...
+- **实际执行命令与观察结果**：...
 
-## 3. Requirement Traceability & Verification Conclusion
-| Requirement ID | Scenario Summary | Verification Evidence | Verdict |
-| :--- | :--- | :--- | :--- |
-| `REQ-01` | ... | 单测 + 沙箱实测 #1 | ✅ PASS |
+## 3. 验收结论
+| 需求编号 | 本期实证摘要 | 本期结果 |
+| :--- | :--- | :--- |
+| `REQ-01` | ... | PASS |
 
-- **Known Verification Limits**: None
-- **Overall Conclusion**: **PASS**
+- **验证限制（如有则标注 `[VERIFICATION_LIMIT]`）**：...
+- **本期结论**：...
+- **整体交付状态与未验证项**：...

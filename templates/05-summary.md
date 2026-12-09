@@ -1,10 +1,10 @@
-# 05. Change Archive Summary: <Change Title>
+# 05. 归档总结: <需求标题>
 
-## 1. Delivered Capabilities
+## 1. 已交付能力与边界
 - ...
 
-## 2. Core File & Contract Changes
+## 2. 核心文件与契约变更
 - ...
 
-## 3. Key Decisions & Dead-ends Promoted to Project Context
+## 3. 已沉淀的决策与死路
 - ...

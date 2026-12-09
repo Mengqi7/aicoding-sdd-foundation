@@ -1,67 +1,46 @@
 ---
 name: sdd-archive
-description: SDD Stage 6（变更归档、交付总结与长效避坑经验沉淀）专家技能。当本地沙箱验证通过人工最终验收、进入 archive 阶段时加载。负责编写精炼的 05-summary.md 交付总结，将本次变更在 context-digest.md 中积累的高价值架构决策与“死路警示（Dead-ends）”提炼沉淀至项目级 .sdd/project-context.md，并调用 sdd advance 完成最终归档。
+description: SDD Stage 6（变更归档、三节交付总结与长效记忆沉淀）专家技能。在沙箱验证获人工批准进入 archive 阶段后加载。负责编写 05-summary.md，去重提炼全局架构决策与 Dead-ends 至 project-context.md，并将状态置为 archived。
 ---
 
-# `sdd-archive` — 变更归档、交付总结与长效记忆沉淀专家技能
+# `sdd-archive` — 变更归档、一致性收口与长效记忆沉淀规程
 
-> **核心使命**：好记性不如烂笔头。普通开发做完一个需求就把过程全忘了，下次换个会话或换个人又在同一个底层坑里摔跤。本技能在需求圆满交付的最后一步，将本次变更的**架构演进事实**与**血泪踩坑经验（Dead-ends）**提炼升华为项目的长效工程资产。
-
----
-
-## 一、 最小输入切片（Required Context Inputs）
-
-1. `.sdd/project-context.md`（项目级长效画像）。
-2. `.sdd/changes/<changeId>/context-digest.md`（重点查看本次变更积累的所有 `Key Decisions` 与 `Dead-ends`）。
-3. `.sdd/changes/<changeId>/04-verify-report.md`。
-4. `.sdd/changes/<changeId>/05-summary.md`。
+## 一、 最小输入切片
+1. `.sdd/project-context.md`、`context-digest.md`、`04-verify-report.md` 及 `05-summary.md`。
 
 ---
 
-## 二、 标准执行步骤（Step-by-Step Methodology）
+## 二、 归档收口三步法
 
-### Step 1：编写精炼的变更交付总结（`05-summary.md`）
-用最清晰的工程语言（方便日后 Code Review、写 Release Notes 或 PR 描述）填写 `.sdd/changes/<changeId>/05-summary.md`：
-1. **交付能力概览（Delivered Capabilities）**：一句话说明解决了什么问题、交付了哪些核心功能（对应 `REQ-01..N`）。
-2. **核心文件与契约变更清单（Key File & Contract Changes）**：列出新增/修改的核心模块路径、对外暴露的新接口/命令/配置项。
-3. **验证结果摘要（Verification Summary）**：简述单测与沙箱实证结果。
+### Step 1：编写归档总结并清理过程态残余（`05-summary.md`）
+1. 按工作区 `artifactLanguage` 统一语言填写 `05-summary.md`（若为 Epic 多期项目，按 Phase 增量累积保留各期成果与实证链接）。
+2. **一致性收口检查**：
+   - 若整项目全部完成，同步清理 `03-tasks.md` 中“待下一轮补齐某期卡片”等过时的计划态表述；
+   - 核对 `.sdd/project-context.md`（及 `.sdd/config.json`）中的构建/测试命令与工程真实描述文件（`package.json` / `pom.xml` / `pyproject.toml` / `go.mod` / `Makefile`）一致，清除不存在的假脚本。
 
-### Step 2：提炼长效记忆至 `.sdd/project-context.md`（Promote Institutional Memory ⭐）
-审视本次 `.sdd/changes/<changeId>/context-digest.md` 中的 `Key Decisions` 和 `Dead-ends`：
-- **筛选标准**：如果某条决策或死路具有**跨变更的全局参考价值**（例如：“本项目在 Windows 下对比路径必须调 `normalizeRelPath`”、“某模块严禁在循环内同步刷盘”、“新增了某个公共工具函数供后续复用”），将其提炼为 1~2 行精炼条目，补充更新到 `.sdd/project-context.md` 的对应章节（`Directory Layout` 或 `Global Coding Redlines`）中！
-- *(注：仅属本次临时局部尝试的无价值琐碎记录无需升华到全局，避免撑大 `project-context.md`。)*
+### Step 2：去重提炼全局记忆至 `.sdd/project-context.md`
+审视 `context-digest.md` 中的关键决策与已排除死路（`Dead-ends`）：
+- **只升华跨变更通用规则**：将全局分层红线、新增公共复用入口、跨平台/底层框架共性大坑提炼为 1~2 行精炼规则合入 `.sdd/project-context.md`（与既有条目去重合并，使全文始终控制在 **100 行以内**，严禁把单次业务的局部字段细节塞进全局画像）。
 
-### Step 3：完成归档闭环（Finalize Archive）
-1. 运行 `npx sdd check` 确认 `05-summary.md` 已完整生成。
-2. 运行：
-   ```bash
-   npx sdd advance
-   ```
-   CLI 会将当前变更状态正式置为 `archived`。
-3. 向用户输出简明清晰的 **《🎉 SDD 变更交付完成报告》**，结束本次开发流程。
+### Step 3：完成归档闭环（`archived`）
+1. 运行 `sdd check` 确认 `05-summary.md` 章节完整且无未填占位符。
+2. 运行 `sdd advance` 将当前状态正式置为 `archived`（归档阶段严禁偷改任何业务源码；如发现遗漏问题必须先 `--back-to implement` 重新验证）。
+3. 若仍有未执行的后续分期（`phase > activePhase`），提示用户确认后运行 `sdd advance --next-phase` 开启下一期；若全部完成，输出精炼交付报告。
 
 ---
 
-## 三、 标准输出契约（Output Contract — `05-summary.md`）
+## 三、 标准输出契约（写入 `05-summary.md`，严格对齐三节模板）
 
 ```markdown
-# 05. Change Archive Summary: <Change Title>
+# 05. 归档总结: <需求标题>
 
-## 1. Delivered Capabilities
-- 完成了...（覆盖 `REQ-01` ~ `REQ-03`）。
+## 1. 已交付能力与边界
+- 已完成能力与覆盖的 `REQ-01..N` 范围、实测通过指标及当前交付边界。
 
-## 2. Core File & Contract Changes
-- `src/...`: 新增/修改了...
-- `tests/...`: 新增了 N 项单元与端到端测试。
+## 2. 核心文件与契约变更
+- 核心新增/修改模块路径、对外接口契约及真实启动/验证命令。
 
-## 3. Key Decisions & Dead-ends Promoted to Project Context
-- **[Promoted Decision]**: ...
-- **[Promoted Dead-end]**: ...
+## 3. 已沉淀的决策与死路（Dead-ends）
+- **[沉淀决策]**：已合入 `.sdd/project-context.md` 的长效架构约定...
+- **[沉淀死路]**：已合入 `.sdd/project-context.md` 的底层避坑红线...
 ```
-
----
-
-## 四、 防跑偏红线与自检清单（Anti-Patterns & Self-Check）
-
-- ❌ **禁止把 `project-context.md` 当成流水账垃圾桶**：只把真正影响全局架构、公共复用资产或跨平台/底层库共性大坑的规则写进 `.sdd/project-context.md`，保持 `.sdd/project-context.md` 始终精炼在 100 行以内。
-- ❌ **禁止在归档阶段再去偷改业务代码**：归档阶段只整理文档与沉淀经验；若突然发现还需要改业务代码，必须先用 `npx sdd advance --back-to implement` 回退并重新经过验证。

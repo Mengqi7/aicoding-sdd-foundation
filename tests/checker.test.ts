@@ -84,6 +84,51 @@ describe('P1-T04: soft checker & Git scope radar', () => {
     }
   });
 
+  it('validates canonical task card IDs (T<number>), natural numeric ordering, and cross-phase DAG boundaries', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-chk-card-id-'));
+    try {
+      startOrSwitchChange(root, { title: 'Card IDs', changeId: 'card-ids', track: 'epic' });
+      advanceWorkflow(root, { skipTo: 'decompose' });
+      const change = getChangeDir(root, 'card-ids');
+      writeFileSync(join(change, '01-explore-and-req.md'), '- **[REQ-01]**: Core\n');
+      writeFileSync(
+        join(change, 'tasks', 'bad.md'),
+        '---\nid: TASK-A\nphase: 1\ntitle: Invalid ID\nwriteScope: [src/a.ts]\nverifyCmd: npm test\n---\nCovers: REQ-01\n'
+      );
+      const badCheck = runSoftCheck(root);
+      assert.equal(badCheck.exitCode, 2);
+      assert.ok(badCheck.report.issues.some((i) => i.code === 'INVALID_FRONTMATTER'));
+      rmSync(join(change, 'tasks', 'bad.md'));
+
+      // Cross-phase backward dependency (phase 1 card depending on phase 2 card) must fail
+      writeFileSync(
+        join(change, 'tasks', 'T02.md'),
+        '---\nid: T02\nphase: 2\ntitle: Phase 2 API\nwriteScope: [src/b.ts]\nverifyCmd: npm test\n---\nCovers: REQ-01\n'
+      );
+      writeFileSync(
+        join(change, 'tasks', 'T10.md'),
+        '---\nid: T10\nphase: 1\ntitle: Phase 1 Base\ndependsOn: [T02]\nwriteScope: [src/a.ts]\nverifyCmd: npm test\n---\nCovers: REQ-01\n'
+      );
+      const crossPhase = runSoftCheck(root);
+      assert.equal(crossPhase.exitCode, 2);
+      assert.ok(crossPhase.report.issues.some((i) => i.code === 'INVALID_FRONTMATTER'));
+
+      // Fix T10 to phase 2 depending on T02 (also verifies T2 sorts before T10!)
+      writeFileSync(
+        join(change, 'tasks', 'T01.md'),
+        '---\nid: T01\nphase: 1\ntitle: Phase 1 Base\nwriteScope: [src/base.ts]\nverifyCmd: npm test\n---\nCovers: REQ-01\n'
+      );
+      writeFileSync(
+        join(change, 'tasks', 'T10.md'),
+        '---\nid: T10\nphase: 2\ntitle: Phase 2 Followup\ndependsOn: [T02]\nwriteScope: [src/c.ts]\nverifyCmd: npm test\n---\nCovers: REQ-01\n'
+      );
+      const okCheck = runSoftCheck(root);
+      assert.equal(okCheck.exitCode, 0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('exempts .sdd and host rule files and matches POSIX/Windows writeScope prefixes (Rules 6.2 & 6.3)', () => {
     assert.equal(isExemptSystemFile('.sdd/changes/feat/state.json'), true);
     assert.equal(isExemptSystemFile('AGENTS.md'), true);

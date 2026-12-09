@@ -1,17 +1,25 @@
 /**
  * @file src/core/workspace.ts
- * @description File system persistence for `.sdd/config.json`, `.sdd/project-context.md`,
- *              `.sdd/changes/<changeId>/state.json`, stage templates, and host guidance blocks.
+ * @description `.sdd/` 工作区文件持久化引擎：负责管理 `config.json`、`project-context.md`、
+ *              `changes/<changeId>/state.json`、中英文阶段产物模板及原子化落盘。
+ *
+ * 工程保障：
+ * 1. 路径防穿越：所有 `changeId` 读写入口均经过 `assertValidChangeId` 强校验。
+ * 2. 原子化写盘：`state.json` 与 `config.json` 采用“临时文件 + `renameSync`”原子替换，杜绝进程中断写出空文件。
+ * 3. 语言幂等：新工作区默认中文产物（`zh-CN`），未声明语言的历史配置兼容回退英文（`en`），且绝不重写既有 Markdown。
  */
 
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
 } from 'node:fs';
-import { join, basename } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
+  assertValidChangeId,
   createDefaultProjectConfig,
   createInitialChangeState,
   isValidChangeState,
@@ -22,10 +30,7 @@ import {
   type SddProjectConfig,
   type TrackType,
 } from './schema.ts';
-import {
-  updateDigestContent,
-  type NoteAppendInput,
-} from './digest.ts';
+import { updateDigestContent, type NoteAppendInput } from './digest.ts';
 import {
   installHostAdapters,
   SDD_MARKER_END,
@@ -34,6 +39,14 @@ import {
 } from '../adapters/hostAdapter.ts';
 
 export { SDD_MARKER_START, SDD_MARKER_END };
+
+/** 原子写入文本文件：先写入同目录 `.tmp` 临时文件再原子重命名覆盖目标文件 */
+function writeTextFileAtomic(targetPath: string, content: string): void {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  writeFileSync(tmpPath, content, 'utf8');
+  renameSync(tmpPath, targetPath);
+}
 
 export function getSddRoot(projectRoot: string): string {
   return join(projectRoot, '.sdd');
@@ -47,8 +60,10 @@ export function getProjectContextPath(projectRoot: string): string {
   return join(projectRoot, '.sdd', 'project-context.md');
 }
 
+/** 获取指定变更目录路径（内置路径穿越拦截） */
 export function getChangeDir(projectRoot: string, changeId: string): string {
-  return join(projectRoot, '.sdd', 'changes', changeId);
+  const validId = assertValidChangeId(changeId);
+  return join(projectRoot, '.sdd', 'changes', validId);
 }
 
 export function getStatePath(projectRoot: string, changeId: string): string {
@@ -60,10 +75,14 @@ export function getDigestPath(projectRoot: string, changeId: string): string {
 }
 
 /**
- * Default template for `.sdd/project-context.md` (Section 4.1 of 04-engineering-contracts.md).
+ * `.sdd/project-context.md` 默认初始化模板（支持纯中文 / 纯英文）。
  */
-export function renderDefaultProjectContext(projectName: string, language: ArtifactLanguage = 'en'): string {
-  if (language === 'zh-CN') return `# 项目画像与工程约定（${projectName}）
+export function renderDefaultProjectContext(
+  projectName: string,
+  language: ArtifactLanguage = 'en'
+): string {
+  if (language === 'zh-CN') {
+    return `# 项目画像与工程约定（${projectName}）
 
 ## 1. 技术栈与运行环境
 - 记录语言、框架、运行时与测试工具。
@@ -77,6 +96,7 @@ export function renderDefaultProjectContext(projectName: string, language: Artif
 ## 4. 编码红线
 - 记录项目特有的工程约定与禁忌。
 `;
+  }
   return `# Project Context & Engineering Conventions (${projectName})
 
 ## 1. Tech Stack & Runtime
@@ -96,8 +116,14 @@ export function renderDefaultProjectContext(projectName: string, language: Artif
 `;
 }
 
-export function renderExploreAndReqTemplate(title: string, track: TrackType, language: ArtifactLanguage = 'en'): string {
-  if (language === 'zh-CN') return `# 01. 探索与需求: ${title}
+/** Stage 1（探索与需求澄清）初始模板 */
+export function renderExploreAndReqTemplate(
+  title: string,
+  track: TrackType,
+  language: ArtifactLanguage = 'en'
+): string {
+  if (language === 'zh-CN') {
+    return `# 01. 探索与需求: ${title}
 
 ## 第 1 部分：存量探索与影响面
 ### 1.1 入口与上下游调用链
@@ -120,6 +146,7 @@ export function renderExploreAndReqTemplate(title: string, track: TrackType, lan
 ### 2.3 非目标与禁止副作用
 - ...
 `;
+  }
   return `# 01. Explore & Requirements: ${title}
 
 ## Part 1: Codebase Exploration & Impact Analysis
@@ -150,10 +177,15 @@ export function renderExploreAndReqTemplate(title: string, track: TrackType, lan
 `;
 }
 
-export function renderDesignTemplate(title: string, language: ArtifactLanguage = 'en'): string {
-  if (language === 'zh-CN') return `# 02. 技术设计: ${title}
+/** Stage 2（技术设计）初始模板 */
+export function renderDesignTemplate(
+  title: string,
+  language: ArtifactLanguage = 'en'
+): string {
+  if (language === 'zh-CN') {
+    return `# 02. 技术设计: ${title}
 
-## 1. 架构选型与取舍
+## 1. 架构选型与全局红线
 - ...
 
 ## 2. 模块与文件变更计划
@@ -170,9 +202,10 @@ export function renderDesignTemplate(title: string, language: ArtifactLanguage =
 ## 5. 界面与交互设计
 - 组件树、交互状态、接口绑定及原型；不涉及界面时说明原因：...
 `;
+  }
   return `# 02. Technical Design: ${title}
 
-## 1. Architecture & Approach (ADR)
+## 1. Architecture & Global Invariants (ADR)
 - **Chosen Approach**: ...
 - **Why / Tradeoffs**: ...
 
@@ -192,8 +225,13 @@ export function renderDesignTemplate(title: string, language: ArtifactLanguage =
 `;
 }
 
-export function renderTasksIndexTemplate(title: string, language: ArtifactLanguage = 'en'): string {
-  if (language === 'zh-CN') return `# 03. 任务拆解与追溯矩阵: ${title}
+/** Stage 3（任务拆解与 RTM 总表）初始模板 */
+export function renderTasksIndexTemplate(
+  title: string,
+  language: ArtifactLanguage = 'en'
+): string {
+  if (language === 'zh-CN') {
+    return `# 03. 任务拆解与追溯矩阵: ${title}
 
 ## 1. 分期与依赖计划
 - 当前期、后续期与各期验收边界：...
@@ -203,6 +241,7 @@ export function renderTasksIndexTemplate(title: string, language: ArtifactLangua
 | --- | --- | --- |
 | ... | ... | ... |
 `;
+  }
   return `# 03. Task Decomposition & RTM: ${title}
 
 ## 1. Phase & Dependency Plan
@@ -215,6 +254,7 @@ export function renderTasksIndexTemplate(title: string, language: ArtifactLangua
 `;
 }
 
+/** 单张原子任务卡（`tasks/T*.md`）初始模板 */
 export function renderTaskCardTemplate(
   id: string,
   title: string,
@@ -234,7 +274,8 @@ verifyCmd: ${verifyCmd}
 ---
 `;
 
-  if (language === 'zh-CN') return `${frontmatter}
+  if (language === 'zh-CN') {
+    return `${frontmatter}
 # 任务 ${id}: ${title}
 
 ## 1. 目标与需求映射
@@ -250,6 +291,7 @@ verifyCmd: ${verifyCmd}
 - 验证命令：\`${verifyCmd}\`
 - 正常、边界及异常路径：...
 `;
+  }
 
   return `${frontmatter}
 # Task ${id}: ${title}
@@ -271,8 +313,13 @@ verifyCmd: ${verifyCmd}
 `;
 }
 
-export function renderVerifyReportTemplate(title: string, language: ArtifactLanguage = 'en'): string {
-  if (language === 'zh-CN') return `# 04. 本地验收报告: ${title}
+/** Stage 5（本地沙箱实证报告）初始模板 */
+export function renderVerifyReportTemplate(
+  title: string,
+  language: ArtifactLanguage = 'en'
+): string {
+  if (language === 'zh-CN') {
+    return `# 04. 本地验收报告: ${title}
 
 ## 1. 验收范围与回归检查
 - 当前期、验收边界、实际命令和结果：...
@@ -284,6 +331,7 @@ export function renderVerifyReportTemplate(title: string, language: ArtifactLang
 - 本期结论和证据：...
 - 整体交付状态与后续项：...
 `;
+  }
   return `# 04. Sandbox Verification Report: ${title}
 
 ## 1. Full Suite & Static Checks
@@ -299,27 +347,41 @@ export function renderVerifyReportTemplate(title: string, language: ArtifactLang
 `;
 }
 
-export function renderSummaryTemplate(title: string, language: ArtifactLanguage = 'en'): string {
-  if (language === 'zh-CN') return `# 05. 归档总结: ${title}
+/** Stage 6（变更归档总结）三节统一模板 */
+export function renderSummaryTemplate(
+  title: string,
+  language: ArtifactLanguage = 'en'
+): string {
+  if (language === 'zh-CN') {
+    return `# 05. 归档总结: ${title}
 
 ## 1. 已交付能力与边界
 - ...
 
-## 2. 已沉淀的决策与死路
+## 2. 核心文件与契约变更
+- ...
+
+## 3. 已沉淀的决策与死路
 - ...
 `;
+  }
   return `# 05. Change Archive Summary: ${title}
 
 ## 1. Delivered Capabilities
 - ...
 
-## 2. Key Decisions & Dead-ends Promoted to Project Context
+## 2. Core File & Contract Changes
+- ...
+
+## 3. Key Decisions & Dead-ends Promoted to Project Context
 - ...
 `;
 }
 
 /**
- * Initializes `.sdd/` in the target project root idempotently.
+ * 幂等初始化目标项目的 `.sdd/` 工作区。
+ * - 不覆盖已有的 `project-context.md` 或历史变更产物；
+ * - 自动写入 `.sdd/.gitignore` 忽略本地临时文件哈希快照（`.snapshots.json`）。
  */
 export function initWorkspace(
   projectRoot: string,
@@ -327,12 +389,25 @@ export function initWorkspace(
     projectName?: string;
     defaultTrack?: TrackType;
     hosts?: HostType[];
+    tools?: string;
     artifactLanguage?: ArtifactLanguage;
   } = {}
 ): { config: SddProjectConfig; createdNew: boolean; hostAdapt: HostAdaptResult } {
   const sddRoot = getSddRoot(projectRoot);
   const changesDir = join(sddRoot, 'changes');
+  const specsDir = join(sddRoot, 'specs');
   mkdirSync(changesDir, { recursive: true });
+  mkdirSync(specsDir, { recursive: true });
+
+  // 确保本地快照边车与临时文件不被意外提交进业务项目 Git 仓库
+  const sddGitignorePath = join(sddRoot, '.gitignore');
+  if (!existsSync(sddGitignorePath)) {
+    writeFileSync(
+      sddGitignorePath,
+      '# SDD local ephemeral snapshots & atomic write temp files\nchanges/*/.snapshots.json\n*.tmp\n',
+      'utf8'
+    );
+  }
 
   const configPath = getConfigPath(projectRoot);
   const projectName = options.projectName?.trim() || basename(projectRoot) || 'project';
@@ -344,7 +419,6 @@ export function initWorkspace(
     if (options.defaultTrack) config.defaultTrack = options.defaultTrack;
     if (options.hosts && options.hosts.length > 0) config.hosts = options.hosts;
     if (options.artifactLanguage) config.artifactLanguage = options.artifactLanguage;
-    writeProjectConfig(projectRoot, config);
   } else {
     config = createDefaultProjectConfig(
       projectName,
@@ -352,16 +426,28 @@ export function initWorkspace(
       options.hosts ?? []
     );
     config.artifactLanguage = options.artifactLanguage ?? 'zh-CN';
-    writeProjectConfig(projectRoot, config);
     createdNew = true;
   }
 
+  const hostAdapt = installHostAdapters(
+    projectRoot,
+    options.hosts ?? [],
+    options.tools
+  );
+  if (hostAdapt.configuredTools.length > 0 || options.tools === 'none') {
+    config.aiTools = hostAdapt.configuredTools;
+  }
+  writeProjectConfig(projectRoot, config);
+
   const projectContextPath = getProjectContextPath(projectRoot);
   if (!existsSync(projectContextPath)) {
-    writeFileSync(projectContextPath, renderDefaultProjectContext(config.projectName, config.artifactLanguage), 'utf8');
+    writeFileSync(
+      projectContextPath,
+      renderDefaultProjectContext(config.projectName, config.artifactLanguage),
+      'utf8'
+    );
   }
 
-  const hostAdapt = installHostAdapters(projectRoot, options.hosts ?? []);
   return { config, createdNew, hostAdapt };
 }
 
@@ -370,36 +456,34 @@ export function readProjectConfig(projectRoot: string): SddProjectConfig {
   if (!existsSync(configPath)) {
     throw new Error('SDD_NOT_INITIALIZED: Run "sdd init" first.');
   }
-  const parsed = JSON.parse(readFileSync(configPath, 'utf8')) as SddProjectConfig;
-  return parsed;
+  return JSON.parse(readFileSync(configPath, 'utf8')) as SddProjectConfig;
 }
 
 export function writeProjectConfig(projectRoot: string, config: SddProjectConfig): void {
-  const configPath = getConfigPath(projectRoot);
-  mkdirSync(getSddRoot(projectRoot), { recursive: true });
-  writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  writeTextFileAtomic(getConfigPath(projectRoot), JSON.stringify(config, null, 2) + '\n');
 }
 
 export function getArtifactLanguage(projectRoot: string): ArtifactLanguage {
   return readProjectConfig(projectRoot).artifactLanguage === 'zh-CN' ? 'zh-CN' : 'en';
 }
 
+/** 解析当前活动变更 ID，并对结果做安全字符集校验 */
 export function resolveActiveChangeId(
   projectRoot: string,
   explicitChangeId?: string
 ): string {
   if (explicitChangeId?.trim()) {
-    return explicitChangeId.trim();
+    return assertValidChangeId(explicitChangeId);
   }
   const config = readProjectConfig(projectRoot);
   if (!config.activeChangeId) {
     throw new Error('NO_ACTIVE_CHANGE: Run "sdd start <title>" to start a change.');
   }
-  return config.activeChangeId;
+  return assertValidChangeId(config.activeChangeId);
 }
 
 /**
- * Starts a new change or switches to an existing change (`--switch`).
+ * 开启一个新需求变更，或通过 `--switch` 切换当前活动变更指针。
  */
 export function startOrSwitchChange(
   projectRoot: string,
@@ -417,7 +501,7 @@ export function startOrSwitchChange(
   const config = readProjectConfig(projectRoot);
 
   if (options.switchTo?.trim()) {
-    const targetId = options.switchTo.trim();
+    const targetId = assertValidChangeId(options.switchTo);
     const state = readChangeState(projectRoot, targetId);
     config.activeChangeId = targetId;
     writeProjectConfig(projectRoot, config);
@@ -429,7 +513,9 @@ export function startOrSwitchChange(
     throw new Error('MISSING_TITLE: Please provide a change title or --id.');
   }
 
-  const changeId = options.changeId?.trim() || slugifyChangeId(title!);
+  const changeId = options.changeId?.trim()
+    ? assertValidChangeId(options.changeId)
+    : slugifyChangeId(title!);
   const track = options.track ?? config.defaultTrack ?? 'standard';
   const changeDir = getChangeDir(projectRoot, changeId);
   const statePath = getStatePath(projectRoot, changeId);
@@ -443,13 +529,16 @@ export function startOrSwitchChange(
   mkdirSync(join(changeDir, 'tasks'), { recursive: true });
   const state = createInitialChangeState(changeId, title ?? changeId, track, options.nowIso);
 
-  // Create initial stage artifact skeleton for Stage 1
   const stage1Path = join(changeDir, '01-explore-and-req.md');
   if (!existsSync(stage1Path)) {
-    writeFileSync(stage1Path, renderExploreAndReqTemplate(state.title, track, config.artifactLanguage), 'utf8');
+    writeFileSync(
+      stage1Path,
+      renderExploreAndReqTemplate(state.title, track, config.artifactLanguage),
+      'utf8'
+    );
   }
 
-  writeChangeState(projectRoot, state);
+  writeChangeState(projectRoot, state, undefined, options.nowIso);
 
   config.activeChangeId = changeId;
   writeProjectConfig(projectRoot, config);
@@ -469,20 +558,96 @@ export function readChangeState(projectRoot: string, changeId?: string): ChangeS
   return raw;
 }
 
+/**
+ * 原子化保存 `state.json` 并同步刷新 `context-digest.md` 头部（及可选笔记追加）。
+ */
 export function writeChangeState(
   projectRoot: string,
   state: ChangeState,
-  notes?: NoteAppendInput
+  notes?: NoteAppendInput,
+  nowIso?: string
 ): void {
   const changeDir = getChangeDir(projectRoot, state.changeId);
   mkdirSync(join(changeDir, 'tasks'), { recursive: true });
-  state.updatedAt = new Date().toISOString();
+  state.updatedAt = nowIso ?? new Date().toISOString();
   const statePath = getStatePath(projectRoot, state.changeId);
-  writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  writeTextFileAtomic(statePath, JSON.stringify(state, null, 2) + '\n');
 
-  // Always keep context-digest.md GENERATED block in sync
   const digestPath = getDigestPath(projectRoot, state.changeId);
   const existingDigest = existsSync(digestPath) ? readFileSync(digestPath, 'utf8') : '';
-  const updatedDigest = updateDigestContent(existingDigest, state, notes, getArtifactLanguage(projectRoot));
-  writeFileSync(digestPath, updatedDigest, 'utf8');
+  const updatedDigest = updateDigestContent(
+    existingDigest,
+    state,
+    notes,
+    getArtifactLanguage(projectRoot)
+  );
+  writeTextFileAtomic(digestPath, updatedDigest);
+}
+
+/** 供 `sdd list` 展示的单条变更摘要信息 */
+export interface WorkspaceChangeSummary {
+  id: string;
+  title: string;
+  track: TrackType;
+  stage: ChangeState['stage'];
+  approvalStatus: ChangeState['approvalStatus'];
+  completedTasks: number;
+  totalTasks: number;
+  updatedAt: string;
+  isActive: boolean;
+  archived: boolean;
+}
+
+/**
+ * 扫描 `.sdd/changes/`（及可选 `.sdd/changes/archive/`）返回所有变更进度列表。
+ */
+export function listWorkspaceChanges(
+  projectRoot: string,
+  includeArchived: boolean = false
+): WorkspaceChangeSummary[] {
+  const config = existsSync(getConfigPath(projectRoot))
+    ? readProjectConfig(projectRoot)
+    : null;
+  const changesRoot = join(getSddRoot(projectRoot), 'changes');
+  if (!existsSync(changesRoot)) return [];
+
+  const items: WorkspaceChangeSummary[] = [];
+
+  const collectFromDir = (baseDir: string, isArchiveFolder: boolean): void => {
+    if (!existsSync(baseDir)) return;
+    const dirs = readdirSync(baseDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && (isArchiveFolder || d.name !== 'archive'))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const dir of dirs) {
+      const stateFile = join(baseDir, dir.name, 'state.json');
+      if (!existsSync(stateFile)) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(stateFile, 'utf8'));
+        if (!isValidChangeState(parsed)) continue;
+        const doneCount = parsed.tasks.filter((t) => t.status === 'done').length;
+        items.push({
+          id: dir.name,
+          title: parsed.title,
+          track: parsed.track,
+          stage: parsed.stage,
+          approvalStatus: parsed.approvalStatus,
+          completedTasks: doneCount,
+          totalTasks: parsed.tasks.length,
+          updatedAt: parsed.updatedAt,
+          isActive: !isArchiveFolder && config?.activeChangeId === parsed.changeId,
+          archived: isArchiveFolder || parsed.stage === 'archived',
+        });
+      } catch {
+        // 忽略损坏目录，交由 sdd doctor 诊断
+      }
+    }
+  };
+
+  collectFromDir(changesRoot, false);
+  if (includeArchived) {
+    collectFromDir(join(changesRoot, 'archive'), true);
+  }
+
+  return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

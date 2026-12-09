@@ -91,3 +91,53 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **P4-T01** | **多宿主无侵入适配器 (`sdd init --host ...`)** | `src/adapters/hostAdapter.ts`<br>`templates/hosts/*`<br>`tests/adapter.test.ts` | 支持为 Claude Code (`CLAUDE.md` + `.claude/commands/sdd/*.md`)、Codex (`AGENTS.md` + `.agents/skills/`)、Cursor (`.cursor/rules/`)、Copilot 生成适配配置，且**严格保留用户原有文件的内容（采用标记区块追加/更新）**。 |
 | **P4-T02** | **示例工程与全链路冒烟验证** | `examples/`<br>`package.json` | 清理旧版模拟残余，提供一个干净的端到端演练示例，验证 `npx sdd` 从安装、初始化到全阶段流转的开箱即用体验。 |
+
+---
+
+## 四、 Phase 5（v2.0 升级）：内核硬化、真上下文切片与存量工程专家规程升级
+
+> **背景**：经 `ai-coding-test` 实战演练及独立系统架构专家（`HarnessArchExpert`）与上下文/提示词工程专家（`SkillContextExpert`）双盲评审，v1.x 存在“概念厚重、代码偏薄（Prompt-Heavy, Verification-Thin）”断层。Phase 5 在坚守 `AGENTS.md`“零重型依赖、不劫持宿主、不搞死锁状态机”红线的前提下，将核心防跑偏能力下沉为确定性算法，并全面为源码补齐中文工程注释。
+
+### 4.1 专家评审裁决与取舍表（Expert Critique Decisions）
+
+| 评审项 | 专家裁决 | 采纳/修正/否决的关键工程依据 |
+| :--- | :--- | :--- |
+| **1. 守卫式状态机 (`advance` 门禁)** | **修正后采纳** | **否决 `<2s` 时间锁与确认令牌**（`Exit 2` 已阻断单行 `&&` 串联，时间锁会误杀自动化测试且防不住多轮工具调用）；**采纳** `implement (review -> done)` 硬拦截越界/篡改已锁卡片/假测试错误、`decompose` 拦截孤儿 `REQ-*`，并提供强制留痕的 `--force --reason "..."` 逃生阀；修复 `verifyCmd` 1MB 缓冲溢出与无报错输出缺陷，支持 `sdd advance --run-verify` 记录 `verifiedAt` 实测凭证。 |
+| **2. 单卡文件哈希快照沙箱** | **修正后采纳** | **严禁在 Git 仓库全量遍历哈希大目录**；采用“Git 增量脏文件快路径 + `.snapshots.json` 已完成卡片 `sha256` 锁定比对 + 非 Git 目录 5,000 文件有界快照兜底”，彻底堵死前序 `done` 卡片 `writeScope` 并集越滚越大的篡改漏洞。 |
+| **3. 拆卡复杂度与防假测试静态扫描** | **修正后采纳** | 引号感知剥离 YAML `#` 行内注释；识别宽泛目录通配（如裸 `src/`）与非 `fast` 轨道的前后端混改耦合（`BROAD_TASK_SCOPE`）；测试扫描器先剥离注释与字符串字面量再匹配测试框架 `.only/.skip/.todo`、空测试体及多语言（JS/TS/Python/Go/Java/Rust）零断言信号，杜绝字符串字面量与分页 `.skip(n)` 误报。 |
+| **4. 安全版 Markdown 章节切片器** | **修正后采纳** | **严禁朴素切片直接替换全文或塞爆 `stdout`**：采用 `<=8KB` 小文档免切、代码块感知标题树、任务卡 `designSections` 显式声明 + 模糊引用解析、**强制置顶 `§1` 全局架构红线 + 附加省略章节行号路标**、零命中 Fail-Open 回退全文，通过 `contextSelectors` 与 `sdd next --slice` 按需供给。 |
+| **5. 摘要滚动窗口、`sdd handoff` 与可移植启动器** | **修正后采纳** | 永不自动删减 `Decisions/Dead-ends`，将 `Handoff` 改为保留最近 5 条的有界滚动窗口并增加 `>80行 / >3000字` 水位提示；新增无状态 `sdd handoff` 输出含实时改动现场的紧凑恢复胶囊；重写 `.sdd/bin/sdd.mjs` 为无本机盘符硬编码的四级安全寻址启动器，并修复 `changeId` 路径穿越、`parseArgs` 吞参、Git 中文八进制转义等 8 项底层缺陷。 |
+| **6. 11 个内置专家 Skill 精细化升级** | **修正后采纳** | **叫停机械“-40% 字数”指标**（防止砍断 `checker.ts` 标题契约与防假测试表）；修复纯后端误注入 `sdd-design-ui` 及二次重复读 `SKILL.md` 的上下文翻倍问题；植入 `standard vs epic` 契约减负标尺与 **存量老项目（Brownfield）四大安全规程**（外科手术最小 Diff、可测接缝抽取、向后兼容、沙箱数据源隔离）。 |
+
+### 4.2 Phase 5 分步实施任务书（Task Book）
+
+| 任务卡 ID | 任务名称 | 核心产出与修改文件 | 关键必要性与验收标准 |
+| :--- | :--- | :--- | :--- |
+| **P5-T01** | **基础契约安全加固与稳健 Frontmatter 解析** | `src/core/schema.ts`<br>`src/core/frontmatter.ts`<br>`src/core/workspace.ts` | **[必要·安全底座]** 拦截 `changeId` 路径穿越（`..`）；原子化写入 `state.json`；引号感知剥离 YAML `#` 注释，支持 `designSections`，按 `(phase, numericId)` 排序校验 `T*.md` DAG；补齐完整中文注释。 |
+| **P5-T02** | **单卡文件哈希快照沙箱引擎** | `src/core/snapshots.ts` *(新增)*<br>`tests/checker.test.ts` | **[关键·防篡改护栏]** 在卡片完成时锁定已改文件 `sha256` 快照；后续卡片若未声明却篡改前序已完成卡文件立即报越界；非 Git 目录提供有界快照比对，无需 Git 也能抓出越界编辑。 |
+| **P5-T03** | **多语言测试反作弊扫描与拆卡粒度检核** | `src/core/checker.ts`<br>`tests/checker.test.ts` | **[关键·防糊弄护栏]** 修复 Git 重命名漏检/中文路径转义/子目录前缀；剥离注释与字符串后精准拦截 `.only`、空测试体与 `.skip/.todo`/零断言；识别宽泛 `writeScope` 与跨端耦合；修复 `verifyCmd` 缓冲上限并附带报错尾部日志。 |
+| **P5-T04** | **安全版设计文档章节切片器与 `sdd handoff`** | `src/core/slicer.ts` *(新增)*<br>`src/core/digest.ts`<br>`tests/digest.test.ts` | **[关键·真上下文工程]** 大设计文档按任务卡引用切出精确章节（强制保留 `§1` 全局红线与省略目录行号路标，零命中自动回退）；`Handoff` 滚动保留最近 5 条；实现无状态 `sdd handoff` 跨窗口接力胶囊。 |
+| **P5-T05** | **守卫式导航状态机、CLI 参数修复与可移植启动器** | `src/core/navigator.ts`<br>`src/adapters/hostAdapter.ts`<br>`src/cli.ts`<br>`tests/cli.test.ts` | **[关键·流程闭环]** `review -> done` 硬拦截越界与假测试错误（支持 `--force --reason` 留痕放行）；支持 `sdd advance --run-verify`；按需注入 `sdd-design-ui` 并消除重复读 `SKILL.md`；修复 `parseArgs` 布尔旗标吞参；生成跨机器零硬编码的 `.sdd/bin/sdd.mjs`。 |
+| **P5-T06** | **11 大阶段 Skill 存量工程化与防过度设计升级（v2.0.0）** | `skills/*/SKILL.md`<br>`designs/04-engineering-contracts.md`<br>`package.json` | **[关键·灵魂升级]** 清除口号与自举细节泄漏（`normalizeRelPath`/`npx sdd`），统一 `05-summary` 3 节模板，植入 `standard vs epic` 设计深度分级与存量老项目（Brownfield）安全规程；全套测试 + `npm pack` + `xlink` 冒烟全绿发布 v2.0.0。 |
+
+---
+
+## 五、 Phase 6（v3.0 升级）：全面对标并超越 `Fission-AI/OpenSpec`（易用性、活体规格库与 21+ 宿主全生态适配）
+
+> **对标基线**：深入拆解 `@fission-ai/openspec` v2.3.0 源码（`src/core/{init,available-tools,specs-apply,archive,command-generation}` 及 `docs-lab/`）后，定位出我们在**易用性、活体规格沉淀、多工具生态适配**三大维度落后于 OpenSpec 的根本原因，并在保留本插件独有的“执行层硬核护栏（单卡 `sha256` 防篡改快照 + 多语言防假测扫描 + 死路记忆）”基础上完成全面融合升级。
+
+### 5.1 对标 `Fission-AI/OpenSpec` 三大核心差距剖析与破局方案
+
+| 对标维度 | OpenSpec v2.3 做对了什么（为什么好用） | 我们此前（v2.0）差在哪里 | v3.0 融合超越方案 |
+| :--- | :--- | :--- | :--- |
+| **1. 交互易用性<br>(Fluid UX)** | 仅需 4 个符合直觉的对话动作：`/opsx:explore`（纯探讨不建空壳）➔ `/opsx:propose`（**一步生成完整计划**，编码前只审 1 次）➔ `/opsx:apply`（流式勾选完成任务）➔ `/opsx:archive`（一键归档迁入 `archive/`）；终端配齐 `list / show / update / doctor`。 | 流程过于机械琐碎：编码前被拆成 3 次停顿审批，14 张卡要敲 **42 次 `sdd advance`**；缺少 `list / show / update / doctor`；归档后旧目录仍堆积在 `changes/` 下。 | 新增 **`/sdd:explore`（零负担探讨）+ `/sdd:propose`（一键提案立项，1 次总审开写）+ `/sdd:apply`（配 `sdd done` 单卡一键实测过检打卡，减少 70% CLI 调用）+ `/sdd:update`（灵动修订）+ `/sdd:archive`**，并补齐 `sdd list / show / sync / archive / update / doctor`。 |
+| **2. 核心规格能力<br>(Living Specs)** | 拥有 **`openspec/specs/<domain>/spec.md` 活体系统规格库**！每次变更只写增量 Delta（`ADDED / MODIFIED / REMOVED`），归档时自动合并进主规格库，使第 2~N 次需求天然掌握全系统当前真实规格；且支持项目 `rules` 按阶段自动注入。 | **只有一次性变更文档，没有活体规格沉淀**：变更归档后需求散落在历史文件夹，下次迭代新功能时 AI 看不到系统已建成模块的全景规格；`config.json` 无项目自定义规则注入。 | 新增 **`src/core/specs.ts` 活体规格与 Delta 自动合并引擎**：支持中英文 `ADDED/新增`、`MODIFIED/修改`、`REMOVED/移除` 增量规格自动合并至 `.sdd/specs/<domain>/spec.md`，归档自动迁入 `.sdd/changes/archive/YYYY-MM-DD-<id>/`；新增 `config.json` 按阶段 `rules` 自动注入。 |
+| **3. 插件适配广度<br>(21+ Host Adapters)** | 自动探测项目已装 AI 工具，原生支持 **30+ 工具**（含 `oh-my-pi/omp`、Claude、Codex `$skill`、Cursor、Copilot `.prompt.md`、CodeBuddy、Trae、Cline、Roo、Devin/Windsurf、Gemini `.toml`、Kiro、Qwen、Lingma、Hermes 等），初始化后直接打印对应工具的精确调用指令。 | 仅手写支持 `claude / codex / cursor / copilot` 4 个宿主（连当前正在使用的 `omp` 与仓库已有的 `.codebuddy` 都没适配！），不传 `--hosts` 就不自动探测，也无 `sdd update` 刷新机制。 | 新增 **`src/adapters/toolRegistry.ts`（21 大主流国内外 AI 工具注册表）**：`sdd init` 自动探测仓库已有工具目录（空目录仍保持零污染仅建 `.sdd/`），按各工具原生命令格式（`/sdd:propose`、`/sdd-propose`、`$sdd-propose`、`.toml`、`.prompt.md`）生成命令与技能，并支持 `sdd update` 一键同步。 |
+
+### 5.2 Phase 6 实施任务书（Task Book）
+
+| 任务卡 ID | 任务名称 | 核心产出与修改文件 | 验收标准 |
+| :--- | :--- | :--- | :--- |
+| **P6-T01** | **活体规格库（Living Specs）与增量 Delta 自动合并归档引擎** | `src/core/specs.ts` *(新增)* | 支持解析中英文 `ADDED / MODIFIED / REMOVED` 需求块并幂等合并至 `.sdd/specs/<domain>/spec.md`；`sdd archive` 自动完成规格合并并将变更目录移入 `.sdd/changes/archive/YYYY-MM-DD-<id>/`。 |
+| **P6-T02** | **21+ 主流 AI 编程助手自动探测与原生命令生成注册表** | `src/adapters/toolRegistry.ts` *(新增)*<br>`src/adapters/hostAdapter.ts` | 原生适配 `omp (oh-my-pi)`、`claude`、`codex`、`cursor`、`copilot`、`codebuddy`、`trae`、`cline`、`roocode`、`devin/windsurf`、`kiro`、`gemini (.toml)`、`continue (.prompt)`、`qwen`、`lingma`、`qoder`、`opencode`、`dsh`、`kimi`、`hermes`、`agents`；`sdd init` 自动探测已存在工具目录并打印专属调用提示，`sdd update` 一键刷新。 |
+| **P6-T03** | **OpenSpec 同款丝滑流式命令（`propose / done / list / show / sync / archive / doctor`）与规则注入** | `src/core/schema.ts`<br>`src/core/navigator.ts`<br>`src/cli.ts`<br>`README.md` | 实现一键提案 `sdd propose`、单卡一键实测打卡 `sdd done [--run-verify]`（内置 `sha256` 快照与假测拦截并自动勾选 `03-tasks.md` 复选框）、全景列表 `sdd list [--specs] [--archived]`、详情 `sdd show`、诊断 `sdd doctor` 及 `config.rules` 注入；全套中文注释与回归测试 100% 通过，升级版本至 **v3.0.0**。 |

@@ -1,18 +1,16 @@
-# Project Context & Engineering Conventions
+# 项目画像与工程约定
 
-## 1. Tech Stack & Runtime
-- **Language / Runtime**: (e.g., TypeScript 5.x, Node.js >= 22)
-- **Frameworks & Core Libraries**: (e.g., Express / Vue 3 / Pinia)
-- **Test Runner**: `npm test`
+## 1. 技术栈与运行环境
+- **语言 / 运行时**：...
+- **核心框架与库**：...
+- **测试工具**：...
 
-## 2. Directory Layout & Module Boundaries
-- `src/core/`: 核心领域与状态逻辑（纯函数优先）
-- `src/cli.ts`: 命令行交互入口
-- `tests/`: 单元与集成测试
+## 2. 目录与模块边界
+- 记录真实存在的源码目录、模块职责与公共复用点：...
 
-## 3. Standard Verification Commands
-- **Unit Test**: `npm test`
-- **Typecheck / Lint**: `npm run typecheck`
+## 3. 验证命令
+- **单元测试 / 回归**：...
+- **类型检查 / 构建**：...
 
-## 4. Global Coding Redlines
-- 遵循仓库既有命名、错误处理与模块化规范，严禁引入未经批准的外部重型依赖。
+## 4. 编码红线
+- 记录项目特有的分层约束、安全边界与工程禁忌：...

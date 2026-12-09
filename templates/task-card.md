@@ -9,22 +9,22 @@ writeScope:
 verifyCmd: npm test -- tests/example.test.ts
 ---
 
-# Task T01: <简明任务名称>
+# 任务 T01: <简明任务名称>
 
-## 1. Goal & Requirement Mapping
-- **Covers Requirements**: `REQ-01`
-- **Target Outcome**: 一句话说明本卡完成后达成的可验证效果。
+## 1. 目标与需求映射
+- **覆盖需求**：`REQ-01`
+- **交付结果**：...
 
-## 2. Context & Contract References
-- **Read Scope**: `src/existing.ts`, `.sdd/changes/<id>/02-design.md#Section-3`
-- **Key Contract**: 简述需要遵守的函数签名、接口字段或状态约束。
+## 2. 读取范围与契约引用
+- **读取文件**：...
+- **锁定契约**：...
 
-## 3. Implementation Steps
+## 3. 实施步骤
 1. ...
 2. ...
 
-## 4. Verification & Test Cases
-- **Command**: `npm test -- tests/example.test.ts`
-- **Required Cases**:
-  - [ ] Happy path: ...
-  - [ ] Edge / Error case: ...
+## 4. 验收条件与用例
+- **验证命令**：`npm test -- tests/example.test.ts`
+- **必测场景**：
+  - [ ] 正常主链路：...
+  - [ ] 边界与异常路径：...
