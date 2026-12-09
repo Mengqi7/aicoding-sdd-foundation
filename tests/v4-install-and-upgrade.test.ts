@@ -178,25 +178,37 @@ describe('Standalone C-Drive Runtime Home (~/.sdd), Clean Project Init & Git Pus
     }
   });
 
-  it('auto-packages dist/ via .githooks/pre-commit on git commit and supports npm run ship --dry-run', () => {
-    // 1. Verify `scripts/ship.mjs --dry-run` works cleanly
-    const dry = spawnSync(
+  it('keeps dist/ ignored in Git, auto-syncs src/generated/assets.ts via .githooks/pre-commit, and supports release/ship --dry-run', () => {
+    // 1. Verify `scripts/ship.mjs --dry-run` and `scripts/release.mjs --dry-run`
+    const shipDry = spawnSync(
       process.execPath,
       [join(REPO_ROOT, 'scripts', 'ship.mjs'), '--dry-run', '--patch', 'feat: test ship'],
       { cwd: REPO_ROOT, encoding: 'utf8' }
     );
-    assert.equal(dry.status, 0, dry.stderr);
-    const lines = dry.stdout.trim().split(/\r?\n/);
-    const payload = JSON.parse(lines[lines.length - 1]) as {
+    assert.equal(shipDry.status, 0, shipDry.stderr);
+    const shipPayload = JSON.parse(shipDry.stdout.trim().split(/\r?\n/).pop()!) as {
       ok: boolean;
       dryRun: boolean;
       commitMessage: string;
     };
-    assert.equal(payload.ok, true);
-    assert.equal(payload.dryRun, true);
-    assert.equal(payload.commitMessage, 'feat: test ship');
+    assert.equal(shipPayload.ok, true);
+    assert.equal(shipPayload.commitMessage, 'feat: test ship');
 
-    // 2. Verify `.githooks/pre-commit` automatically rebuilds and stages `dist/` inside a Git commit!
+    const relDry = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts', 'release.mjs'), '--dry-run', '--all'],
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    assert.equal(relDry.status, 0, relDry.stderr);
+    const relPayload = JSON.parse(relDry.stdout.trim().split(/\r?\n/).pop()!) as {
+      ok: boolean;
+      plannedArtifacts: string[];
+    };
+    assert.equal(relPayload.ok, true);
+    assert.equal(relPayload.plannedArtifacts.includes('sdd.bundle.mjs'), true);
+    assert.equal(relPayload.plannedArtifacts.includes('SHA256SUMS'), true);
+
+    // 2. Verify `.githooks/pre-commit` syncs `src/generated/assets.ts` while keeping `dist/` OUT of Git!
     const hookRepo = mkdtempSync(join(tmpdir(), 'sdd-hook-test-'));
     try {
       for (const item of ['package.json', '.gitignore', '.githooks', 'bin', 'src', 'skills', 'templates', 'scripts']) {
@@ -207,29 +219,29 @@ describe('Standalone C-Drive Runtime Home (~/.sdd), Clean Project Init & Git Pus
         cwd: hookRepo,
         stdio: 'ignore',
       });
-      // Activate `.githooks` via `setup-hooks.mjs`
       assert.equal(
         spawnSync(process.execPath, [join(hookRepo, 'scripts', 'setup-hooks.mjs')], { cwd: hookRepo }).status,
         0
       );
       execSync('git add -A && git commit -m "initial"', { cwd: hookRepo, stdio: 'ignore' });
 
-      // Edit `package.json` version ONLY (without manually running `npm run build`!) and `git commit` ->
-      // `.githooks/pre-commit` MUST auto-rebuild `dist/generated/assets.js` with the new version and include it in the commit!
+      // Edit `package.json` version without running build -> pre-commit syncs `src/generated/assets.ts`, and `dist/` is NOT tracked!
       const pPath = join(hookRepo, 'package.json');
       const pJson = JSON.parse(readFileSync(pPath, 'utf8'));
       pJson.version = '4.9.9';
       writeFileSync(pPath, JSON.stringify(pJson, null, 2) + '\n');
-      execSync('git add package.json && git commit -m "bump to 4.9.9 without manual build"', {
+      execSync('git add package.json && git commit -m "bump to 4.9.9"', {
         cwd: hookRepo,
         stdio: 'ignore',
       });
 
-      const committedAssetsJs = execSync('git show HEAD:dist/generated/assets.js', {
+      const committedAssetsTs = execSync('git show HEAD:src/generated/assets.ts', {
         cwd: hookRepo,
         encoding: 'utf8',
       });
-      assert.match(committedAssetsJs, /4\.9\.9/);
+      assert.match(committedAssetsTs, /4\.9\.9/);
+      const trackedDist = execSync('git ls-files dist', { cwd: hookRepo, encoding: 'utf8' }).trim();
+      assert.equal(trackedDist, '');
     } finally {
       rmSync(hookRepo, { recursive: true, force: true });
     }

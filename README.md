@@ -89,16 +89,19 @@ sdd upgrade
 2. 自动遍历 `~/.sdd/projects.json` 中已登记的所有本机业务项目，通过 `sdd-content-sha256` 指纹安全刷新全部项目的 `prompts` 与 `skills`（用户自己手改过的提示词文件 100% 原样保留！）。
 
 
-### 4. 插件作者日常更新与一键打包推送
-本仓库已内置 **Git 提交前自动打包钩子（`.githooks/pre-commit`）** 与 **一键发布脚本（`npm run ship`）**：
-- **方式 A（命令行一条龙：自动打包 `dist/` + 跑全量测试门禁 + 提交 + 推送 GitHub + 同步本机 `.sdd`）**：
+### 4. 纯净源码推送与正式发行包构建（对齐 OpenSpec 规范）
+Git 代码分支始终保持 **100% 纯净源码**（`dist/`、`dist-bin/`、`*.tgz` 均在 `.gitignore` 中忽略，绝不污染提交历史）：
+- **日常更新推送源码（`npm run ship` 或直接 IDE 提交推送）**：
   ```bash
+  # 自动同步内嵌技能资产 -> 跑全量测试门禁 -> 提交纯净源码并 git push -> 同步本机 ~/.sdd
   npm run ship -- "feat: 你的修改说明"
-  # 如需顺便自动升小版本号 (如 4.0.0 -> 4.0.1)：
-  npm run ship -- --patch "feat: 你的修改说明"
   ```
-- **方式 B（直接在 IDE 图形界面点提交 & 推送）**：
-  首次克隆跑一次 `npm run prepare`（本机已激活）后，每次执行 `git commit` 时 `.githooks/pre-commit` 会自动在 0.3s 内重新编译 `src/generated/assets.ts` 与 `dist/` 并随本次 commit 一起打包入库推送！
+  *(注：`.githooks/pre-commit` 会在每次提交时自动同步 `src/generated/assets.ts`；其他人敲 `sdd upgrade` 时会在各自 C 盘 `~/.sdd/runtime` 内 0.3s 自动编译生成 `dist/`。)*
+- **构建正式 Release 发行包（输出到 `dist-bin/`，上传到 GitHub 右侧 Releases 专区）**：
+  ```bash
+  npm run release                     # 生成 sdd.bundle.mjs (单文件JS包) + .tgz + sdd-windows-x64.exe + SHA256SUMS
+  npm run release -- --all --publish  # 交叉编译全平台包并通过 gh release 一键发布到 GitHub Releases
+  ```
 ---
 
 ## 五、 丝滑对话动作 + 工业级确定性护栏 CLI（v4.0）

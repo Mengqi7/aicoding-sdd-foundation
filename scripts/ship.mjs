@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * @file scripts/ship.mjs
- * @description 本地一键打包、质检、提交并推送到远端仓库脚本（`npm run ship`）：
+ * @description 纯净源码一键质检、提交并推送脚本（`npm run ship`）：
  *              1. 可选自动升级版本号（`--patch` | `--minor` | `--major` | `--version x.y.z`）；
- *              2. 执行 `scripts/build.mjs` 重新生成 `src/generated/assets.ts` 与 `dist/` 编译包；
- *              3. 运行全量回归单测门禁（除非显式 `--skip-tests`），有红灯立即中止推送；
- *              4. 自动 `git add -A`（含最新打包的 `dist/`）并 `git commit` + `git push`；
+ *              2. 同步 `src/generated/assets.ts` 并本地编译校验 `dist/`（`dist/` 被 `.gitignore` 忽略，绝不污染 Git 分支）；
+ *              3. 运行全量回归单测门禁（有红灯立即中止推送）；
+ *              4. 提交纯净源码并 `git push`（正式二进制/压缩包发布请用 `npm run release` 上传 GitHub Releases）；
  *              5. 若本机 `~/.sdd/install-manifest.json` 已安装全局 SDD，顺手同步本机全局引擎与所有已登记项目。
  *
  * 用法示例：
@@ -145,7 +145,7 @@ if (dryRun) {
   process.exit(0);
 }
 
-console.log('[SDD Ship] Step 3/4: Staging packaged dist/ and committing...');
+console.log('[SDD Ship] Step 3/4: Staging clean source files and committing...');
 if (statusOut) {
   run('git', ['add', '-A']);
   run('git', ['commit', '-m', commitMsg]);
