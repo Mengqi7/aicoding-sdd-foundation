@@ -1,32 +1,39 @@
 /**
  * @file src/adapters/hostAdapter.ts
- * @description 对标 OpenSpec v2.3 的多工具全生态技能/斜杠命令生成器、项目工具自动探测与跨机器可移植启动器。
+ * @description 产品级多宿主安全适配器（融合 OpenSpec `FileView` / `UpdatePlan` / `core` 极简档位 / 自校验指纹防覆盖 / Win32 安全拷贝 / `sdd-judge` 净室评审代理）。
  *
- * v3.0 核心跃升：
- * 1. 支持 21+ 主流国内外 AI 编程工具（Oh My Pi `omp`、Claude Code、Codex、Cursor、GitHub Copilot、
- *    CodeBuddy、Trae、Cline、Roo Code、Devin/Windsurf、Kiro、Gemini CLI `.toml`、Continue `.prompt`、
- *    Qwen Code、通义灵码 Lingma、Qoder、OpenCode、DeepSeek Harness、Kimi Code、Hermes/xLink、Universal `.agents`）。
- * 2. 引入 OpenSpec 同款丝滑对话动作集：
- *    - `sdd`（万能路由入口：自然语言提问/指派，自动判断状态并路由）
- *    - `sdd-explore`（自由思考搭档：只探索分析与收敛想法，不乱建空壳目录）
- *    - `sdd-propose`（一键提案规划：一步创建变更目录并起草需求+增量规格+精炼设计+原子任务卡，只审 1 次即可开写）
- *    - `sdd-apply`（流式受控实现：逐卡编码并用 `sdd done --run-verify` 一键完成实测+防篡改快照锁卡）
- *    - `sdd-update`（灵动修订：中途任意方向一致性更新规划与契约）
- *    - `sdd-verify` / `sdd-sync` / `sdd-archive`（沙箱实证、活体规格合并与干净迁入 `archive/`）
- * 3. `sdd init` 自动探测仓库已存在的工具目录（空目录仍严格只生成 `.sdd/` 零污染），并打印当前工具专属调用命令提示。
+ * v4.0 核心工程升级（落实 `CAP-000`、`CAP-001`、`CAP-003`、`CAP-010` 评审定稿要求）：
+ * 1. 解决同名覆盖 Bug：内部 11 个阶段专家规程直接从内存 `EMBEDDED_STAGE_PROTOCOLS` 读取（项目自定义覆盖置于 `.sdd/protocols/`），
+ *    与公开工作流技能 `.agents/skills/sdd-*` 彻底解耦，永不互相覆盖。
+ * 2. 默认 `profile: 'core'` 极简表面瘦身：默认仅安装 `sdd` 路由 + 7 个流式动作 + `sdd-judge` 独立盲审代理（告别 30+ 杂乱命令污染菜单）；
+ *    同时完整支持 `--profile full` 及旧版 `hosts: [...]` 100% 向后兼容。
+ * 3. `FileView` + `sdd-content-sha256` 用户修改保护：支持 `--dry-run` 零磁盘写入预览、`--uninstall` 安全卸载；
+ *    任何被用户手工改过的技能或命令文件自动归入 `keep_user_modified` 绝不静默覆写（除非显式 `--force`）。
+ * 4. 跨版本 Node >=18/20 可移植启动器：优先寻址编译后的零依赖 `dist/cli/index.js`（无需 `--experimental-strip-types`），
+ *    彻底兼容企业 Node 18/20 LTS 环境。
+ * 5. Windows 零 `EPERM` 安全投递：在 `win32` 平台绝不调用需要特权的 `fs.symlinkSync`，统一采用带指纹对账的安全文件投递。
  */
 
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HostType } from '../core/schema.ts';
+import { EMBEDDED_STAGE_SKILLS } from '../generated/assets.ts';
+import {
+  SddCliError,
+  type DeliveryMode,
+  type HostType,
+  type ProfileType,
+} from '../core/schema.ts';
+import {
+  createReconcileFileOps,
+  type ReconcileFileOps,
+  type ReconcilePlanEntry,
+} from '../core/fileView.ts';
+import {
+  reconcileRemoveManagedFile,
+  reconcileWriteManagedFile,
+} from '../core/reconcile.ts';
 import {
   AI_TOOL_REGISTRY,
   detectExistingProjectTools,
@@ -46,186 +53,242 @@ const PLUGIN_ROOT = resolve(CURRENT_DIR, '..', '..');
 export interface GlobalInstallResult {
   globalSkillDirs: string[];
   installedSkillNames: string[];
+  planEntries: ReconcilePlanEntry[];
+}
+
+export interface HostAdaptOptions {
+  profile?: ProfileType;
+  delivery?: DeliveryMode;
+  scope?: 'project' | 'global';
+  dryRun?: boolean;
+  force?: boolean;
+  uninstall?: boolean;
 }
 
 export interface HostAdaptResult {
   installedSkills: string[];
   updatedHostFiles: string[];
+  keptUserModifiedFiles: string[];
+  planEntries: ReconcilePlanEntry[];
   configuredTools: string[];
   invocationHints: string[];
   launcherPath: string | null;
   globalSkillDirs: string[];
+  dryRun: boolean;
 }
 
-interface WorkflowActionDef {
+export interface WorkflowActionDef {
   /** 短动作 ID（用于生成 `/sdd:<id>` 或 `/sdd-<id>` 命令，如 `propose`） */
   actionId: string;
-  /** 全局/项目公开技能目录名（如 `sdd-propose` 或根路由 `sdd`） */
+  /** 公开技能目录名（如 `sdd-propose` 或根路由 `sdd`） */
   skillName: string;
+  /** 是否属于默认 `core` 精简档位 */
+  inCoreProfile: boolean;
   description: string;
   body: string;
 }
 
 /**
- * 融合 OpenSpec 极简流式体验与 SDD 硬核质量护栏的公开工作流动作集。
+ * 公开工作流动作注册表（区分 `inCoreProfile: true` 核心黄金流与 `full` 细粒度扩展动作）。
+ * 注意：其中引用的每一条 `sdd <cmd> --<flag>` 均受 `tests/governance/docs-and-skills-claims.test.ts` 自动化门禁校验！
  */
-const WORKFLOW_ACTIONS: readonly WorkflowActionDef[] = [
+export const WORKFLOW_ACTIONS: readonly WorkflowActionDef[] = [
   {
     actionId: 'router',
     skillName: 'sdd',
+    inCoreProfile: true,
     description:
       'SDD 规范驱动开发统一路由入口（对标 /openspec）。不确定用哪个命令、想查询进度或连续执行多步时直接唤醒。',
     body: `# SDD 智能路由总入口（Fluid Spec-Driven Development）
 
-当用户唤醒本技能或直接表达需求时，请先在终端运行 \`sdd list --json\` 与 \`sdd next --json\`（若无全局 \`sdd\` 则用 \`node .sdd/bin/sdd.mjs\`）感知真实工程状态，按用户意图自动路由：
+当用户唤醒本技能或直接表达需求时，请先在终端运行 \`sdd list --json\` 与 \`sdd status --json\`（无全局 \`sdd\` 时运行 \`node .sdd/bin/sdd.mjs\`）感知真实工程状态，按用户意图自动路由：
 
-1. **想法尚模糊 / 想探讨技术方案**：进入 **Explore（自由探索）** 模式——只阅读代码、对比方案、澄清分叉，**不写业务代码、不急于建空目录**；待方案收敛后询问是否立项（Propose）。
+1. **想法尚模糊 / 想探讨技术方案**：进入 **Explore（自由探索）** 模式——使用宿主原生 \`lsp\` 与只读工具扫描代码、查看 \`.sdd/specs/\` 活体规格，**不写业务代码、不建空目录**；待方案收敛后询问是否立项（Propose）。
 2. **明确要开发某项功能或修 Bug**：
    - 小改动（≤3 文件）：运行 \`sdd start "<标题>" --track fast\` 快速闭环；
-   - 常规/中大型功能：运行 \`sdd propose "<标题>" --id <英文短横线名>\` 一键初始化规划骨架，按内联规程完成 \`01\`、\`specs/<domain>/spec.md\`（增量规格）、\`02\` 与 \`tasks/T*.md\`，再运行 \`sdd propose --finish\` 提交给用户做**编码前唯一一次蓝图确认**！
-3. **蓝图已获用户批准，开始写代码（Apply）**：先运行 \`sdd advance --approve\`（若尚在确认门），随后按当前激活任务卡逐卡实现，每做完并测通一张卡运行 \`sdd done --run-verify\` 一键过检锁卡并切入下一张卡。
-4. **开发中途需调整计划（Update）**：直接按用户要求一致性修订 \`01 / 02 / 03 / specs / tasks\`，运行 \`sdd check\` 保持同步，绝不手改 \`state.json\`。
-5. **全部完成准备收尾（Archive）**：完成本地沙箱实证后运行 \`sdd archive\`，自动将增量规格合入 \`.sdd/specs/\` 活体规格库并将变更迁入 \`.sdd/changes/archive/\`。`,
+   - 常规/中大型功能：运行 \`sdd propose "<标题>" --id <英文短横线名>\` 一键初始化规划骨架，完成 \`01\`、\`specs/<domain>/spec.md\`、\`02\` 与 \`tasks/T*.md\`，再运行 \`sdd propose --finish\` 提交**编码前唯一一次蓝图确认**！
+3. **蓝图已获用户批准，开始写代码（Apply）**：若尚在确认门先运行 \`sdd advance --approve\`，随后逐卡受控实现；每完成并测通一张卡运行 \`sdd done --run-verify\` 一键完成验证回执与快照锁卡；探索走入死路时运行 \`sdd revert-card --note "..."\` 字节级无损回滚本卡增量并自动打标死路。
+4. **开发中途需调整计划（Update）**：一致性修订 \`01 / 02 / 03 / specs / tasks\`，运行 \`sdd check\` 保持同步，绝不手改 \`state.json\`。
+5. **独立验收与合并归档（Verify & Archive）**：运行 \`sdd check --packet\` 派发独立只读 \`sdd-judge\` 子代理完成净室双盲验收，随后运行 \`sdd archive\` 自动合并活体规格并迁入 \`.sdd/changes/archive/\`。`,
   },
   {
     actionId: 'explore',
     skillName: 'sdd-explore',
+    inCoreProfile: true,
     description:
-      '零负担代码探索与方案思考搭档（对标 /opsx:explore）。在写任何计划或代码前先摸清存量代码、权衡方案。',
+      '零负担代码探索与方案思考搭档（对标 /opsx:explore）。在写任何计划或代码前先摸清存量调用链与权衡方案。',
     body: `# SDD Explore — 零负担思考与存量探索模式
 
 你是开发者的思考搭档（Thinking Partner）。
-1. **默认零写入**：只使用只读工具扫描项目结构、两跳调用链、\`.sdd/project-context.md\` 与已有的活体规格 \`.sdd/specs/\`，**绝不修改任何业务源码，默认也不创建变更文件夹**。
-2. **聚焦关键判断**：直指问题核心，对比 2~3 种可行路径的利弊（最小侵入优先），指出存量兼容性与可测性风险。
-3. **自然衔接立项**：当讨论收敛、方向清晰时，总结核心结论与待确认项，提示用户可输入 \`/sdd-propose <变更名>\`（或直接说“立项生成方案”）一键转为正式规划。`,
+1. **默认零写入**：优先使用宿主原生 \`lsp\`（查找引用/实现）与 \`grep\` 扫描两跳调用链、\`.sdd/project-context.md\` 与已有的活体规格 \`.sdd/specs/\`，**绝不修改任何业务源码，默认不创建变更目录**。
+2. **聚焦关键判断**：直指问题核心，对比 2~3 种可行路径的利弊（外科手术最小侵入优先），指出存量兼容性与可测性风险。
+3. **自然衔接立项**：当讨论收敛后，总结核心结论与待确认项，提示用户可输入 \`/sdd-propose <变更名>\` 一键转为正式规划。`,
   },
   {
     actionId: 'propose',
     skillName: 'sdd-propose',
+    inCoreProfile: true,
     description:
       '一键创建变更并生成完整可审阅方案（需求+增量规格+精炼设计+原子任务卡，编码前只审 1 次，对标 /opsx:propose）。',
     body: `# SDD Propose — 一键提案与完整蓝图生成
 
-将需求一步转化为编码前可供人类快速审阅（2 分钟读完）的完整工程计划，**严禁在此阶段编写任何业务代码**：
+将需求一步转化为编码前可供人类快速审阅的完整工程计划，**严禁在此阶段编写任何业务代码**：
 
-1. **初始化骨架**：若尚未初始化先运行 \`sdd init\`；随后运行 \`sdd propose "$ARGUMENTS"\`（建议附带语义化 \`--id <kebab-case-name>\`，如 \`add-user-audit\`），一次性生成 \`01-explore-and-req.md\`、\`02-design.md\`、\`03-tasks.md\` 与 \`specs/\`。
-2. **扫描存量与活体规格**：查看 \`.sdd/project-context.md\` 与 \`.sdd/specs/\` 中已有领域规格；若有颠覆性分叉（如空白项目技术栈未定），先简短向用户确认（≤3 问）。
-3. **一气呵成编写四件套**（严格遵循工作区 \`artifactLanguage\` 纯中文或纯英文，严禁中英标题混排）：
-   - \`01-explore-and-req.md\`：存量调用链影响面 + 区分“已确认决定 / 待确认建议” + 量化 \`[REQ-01..N]\` 验收场景；
-   - \`specs/<domain>/spec.md\`：按 \`## 新增需求 (ADDED) / ## 修改需求 (MODIFIED) / ## 移除需求 (REMOVED)\` 编写结构化增量规格；
-   - \`02-design.md\`：按规模克制设计（常规需求 ≤120 行增量契约，第 1 节写明全局红线；新建界面附 \`ui-prototype.svg\`，存量局部改动注明豁免）；
-   - \`tasks/T01-*.md\` + \`03-tasks.md\`：拆解为带精确 \`writeScope\`、秒级单文件 \`verifyCmd\` 与 \`designSections\` 的原子任务卡。
-4. **一键校验并停在蓝图确认门**：运行 \`sdd propose --finish\`，向用户展示精炼的《蓝图总审确认卡》（含文件范围与待拍板项）并**停下等待用户确认**（用户满意后即可运行 \`/sdd-apply\` 开始实现）。`,
+1. **初始化骨架**：若尚未初始化先运行 \`sdd init\`；随后运行 \`sdd propose "$ARGUMENTS"\`（建议附带语义化 \`--id <kebab-case-name>\`），一次性生成 \`01-explore-and-req.md\`、\`02-design.md\`、\`03-tasks.md\` 与 \`specs/\`。
+2. **扫描存量与活体规格**：查看 \`.sdd/project-context.md\` 与 \`.sdd/specs/\` 中已有领域规格；若有颠覆性分叉（≤3 问），先向用户确认。
+3. **一气呵成编写四件套**（严格遵循工作区 \`artifactLanguage\` 纯中文或纯英文）：
+   - \`01-explore-and-req.md\`：两跳影响面 + 区分“已确认决定 / 待确认建议” + 量化 \`[REQ-01..N]\` 验收场景；
+   - \`specs/<domain>/spec.md\`：按 \`ADDED / MODIFIED / REMOVED / RENAMED\` 编写结构化增量规格；
+   - \`02-design.md\`：第 1 节写明全局红线（常规需求 ≤120 行增量契约；新建界面附 \`ui-prototype.svg\`）；
+   - \`tasks/T01-*.md\` + \`03-tasks.md\`：拆解为带精确 \`writeScope\`、真实 \`verifyCmd\` 与 \`designSections\` 的原子任务卡。
+4. **一键校验并停在蓝图确认门**：运行 \`sdd propose --finish\`，向用户展示精炼《蓝图总审确认卡》并**停下等待确认**。`,
   },
   {
     actionId: 'apply',
     skillName: 'sdd-apply',
+    inCoreProfile: true,
     description:
-      '按原子任务卡流式执行编码、真实单测与 sha256 防越界打卡（支持跨会话断点续跑，对标并强于 /opsx:apply）。',
-    body: `# SDD Apply — 受控流式实现（带防篡改快照与真测试门禁）
+      '按原子任务卡流式执行编码、真实单测、基线差分防越界与无损回滚打卡（对标并强于 /opsx:apply）。',
+    body: `# SDD Apply — 受控流式实现（带无损基线沙箱与防假测回执）
 
-1. **检查并放行蓝图**：运行 \`sdd next\`。若当前处于 \`decompose (waiting_human_approval)\` 且用户刚刚下达了“开始实现 / apply”指令，视为用户已批准蓝图，运行 \`sdd advance --approve\` 进入 \`implement\`。
-2. **逐卡流式闭环（严禁一口气跨卡乱写）**：
-   - 仅读取当前激活任务卡 \`tasks/T_i.md\`、\`context-digest.md\` 及 \`contextSelectors\` 指定的 \`02-design.md\` 章节切片；
-   - 在 \`activeTask.writeScope\` 允许范围内实施最小侵入修改（严禁偷改前序已完成卡锁定的文件）；
-   - 编写覆盖正常、边界、异常路径的真实单元测试（严禁 \`.only\`、\`.skip\` 或无断言空测）；
-   - 踩坑回滚时立即运行 \`sdd note --dead-end "[T_i] ..."\` 记录死路记忆；
-   - 单卡完成后直接运行 **\`sdd done --run-verify\`**：CLI 会自动执行 \`verifyCmd\`、扫描测试真实性、校验文件 \`sha256\` 越界、在 \`03-tasks.md\` 勾选 \`[x]\`、锁定本卡快照并激活下一张卡！
-3. **完成汇报**：全部任务卡打卡完成后自动进入 \`verify\` 阶段，汇总完成情况并引导运行 \`/sdd-verify\` 或 \`/sdd-archive\`。`,
+1. **检查并放行蓝图**：运行 \`sdd status\`。若处于 \`decompose (waiting_human_approval)\` 且用户刚下达开始实现指令，运行 \`sdd advance --approve\` 进入 \`implement\`。
+2. **逐卡流式闭环（严禁跨卡乱写）**：
+   - 仅读取当前激活任务卡 \`tasks/T_i.md\`、置顶的 \`activeScopeWarnings\` 死路预警及 \`contextSelectors\` 指定的 \`02-design.md\` 章节切片；
+   - 在 \`activeTask.writeScope\` 允许范围内实施最小侵入修改（严禁偷改前序已锁卡片文件）；
+   - 编写覆盖正常、边界、异常路径的真实单元测试（严禁 \`.only\`、\`.skip\`、恒真伪断言或空壳命令）；
+   - 若方案走不通需推倒本卡重来，直接运行 **\`sdd revert-card --note "原因"\`**（自动字节级无损恢复本卡增量且不伤卡前未提交代码，并自动绑定作用域记录死路！）；
+   - 单卡完成后运行 **\`sdd done --run-verify\`**：自动执行 \`verifyCmd\`、签发 LF 归一化回执、校验文件边界、勾选 \`[x]\` 并切入下一张卡！`,
   },
   {
     actionId: 'update',
     skillName: 'sdd-update',
+    inCoreProfile: true,
     description:
       '在任意阶段灵动修订变更方案并保持需求、增量规格、设计与任务卡前后一致（对标 /opsx:update）。',
     body: `# SDD Update — 方案一致性灵动修订
 
-当需求调整或实现中途发现原计划需修改时（不写业务代码）：
-1. 读取当前变更下的 \`01-explore-and-req.md\`、\`specs/\`、\`02-design.md\`、\`03-tasks.md\` 及相关 \`tasks/T*.md\`（若未传修改内容，则主动执行一次跨文档矛盾与遗漏体检）。
-2. 向用户简述拟联动修订的文件与条目，确认后同步更新受影响的上游规格、设计契约与待办任务卡（保留已完成卡片的 \`done\` 状态，并在设计修订处标注修订说明）。
-3. 运行 \`sdd note --decision "..."\` 记录契约变更，并运行 \`sdd check\` 确保任务卡同步与 \`REQ-*\` 覆盖率 100% 闭合。`,
+当需求调整或实现中途需修订计划时（不写业务代码）：
+1. 读取当前变更下的 \`01-explore-and-req.md\`、\`specs/\`、\`02-design.md\`、\`03-tasks.md\` 及相关 \`tasks/T*.md\`。
+2. 同步更新受影响的规格、设计契约与待办任务卡（保留已完成卡片的 \`done\` 状态）。
+3. 运行 \`sdd note --decision "..."\` 记录契约变更，并运行 \`sdd check\` 与 \`sdd validate\` 确保覆盖率与规格语法 100% 闭合。`,
   },
   {
     actionId: 'verify',
     skillName: 'sdd-verify',
+    inCoreProfile: true,
     description:
-      '执行安全隔离的本地沙箱实证与完整性/正确性/一致性三维验收检查（对标并增强 /opsx:verify）。',
-    body: `# SDD Verify — 沙箱安全实证与三维验收
+      '生成有界净室审计包并调度独立只读裁判代理（sdd-judge）执行双盲沙箱实证验收（闭环运动员兼裁判员问题）。',
+    body: `# SDD Verify — 净室双盲沙箱实证与三维验收
 
-1. 运行 \`sdd next\` 获取验证上下文；确认所有数据库与外部写接口已隔离至临时库/内存库（严禁直连共享开发/测试库写脏数据）。
-2. 执行项目真实编译/构建、全量回归测试与本地进程/页面实况探测，对照 \`01-explore-and-req.md\` 逐条核验 \`[REQ-01..N]\`。
-3. 从 **完整性（Completeness）、契约正确性（Correctness）、设计一致性（Coherence）** 三维将实测证据写入 \`04-verify-report.md\`（分期项目严分“本期结论”与“整体未交付项”），运行 \`sdd advance\` 请用户做最终验收确认。`,
+1. 在终端运行 **\`sdd check --packet\`** 生成剥离编码过程主观辩解的净室审计包 \`.sdd/.local/verify-packet-<id>.md\`。
+2. **优先净室双盲评审**：若当前宿主支持派发子 Agent（如 \`task\` / \`reviewer\` / \`sdd-judge\`），请立即启动一个**全新上下文的只读子 Agent**，令其仅凭该净室审计包、隔离沙箱真实探测与测试命令运行结果核验每一条 \`[REQ-*]\`；若当前宿主不支持子 Agent，请按审计包客观核验并提示用户可在新窗口调用 \`/sdd-judge\` 复核。
+3. 从 **完整性（Completeness）、契约正确性（Correctness）、设计一致性（Coherence）** 三维将实证结果写入 \`04-verify-report.md\`，运行 \`sdd advance\` 请用户做最终验收确认。`,
+  },
+  {
+    actionId: 'judge',
+    skillName: 'sdd-judge',
+    inCoreProfile: true,
+    description:
+      '独立净室只读验收裁判官（Clean-Room Blind Verifier）。在新会话或独立子 Agent 中对已完成代码执行零偏见契约审计。',
+    body: `# SDD Judge — 独立净室双盲验收官规程
+
+你是完全独立的**净室质量裁判官（Clean-Room Verifier）**，你没有参与前序代码编写，绝不轻信任何主观完成声明：
+1. 运行 \`sdd check --packet --json\` 获取最新净室审计包路径 \`.sdd/.local/verify-packet-<id>.md\` 并完整读取。
+2. 核查所有数据库/外部副作用已隔离至临时库或沙箱环境后，亲自运行项目测试套件与真实命令/接口探测。
+3. 逐条核对 \`[REQ-01..N]\` 与增量规格场景是否均有真实代码逻辑与有效测试断言支撑（对 \`REMOVED\` 需求反向确认旧行为已彻底移除）。
+4. 如实将发现的 \`CRITICAL / WARNING / SUGGESTION\` 证据写入 \`04-verify-report.md\`。`,
   },
   {
     actionId: 'sync',
     skillName: 'sdd-sync',
+    inCoreProfile: true,
     description:
-      '将当前变更的增量规格（ADDED/MODIFIED/REMOVED）合并至 .sdd/specs/ 活体规格库而不归档变更（对标 /opsx:sync）。',
-    body: '请在终端运行 `sdd sync`（无全局命令时用 `node .sdd/bin/sdd.mjs sync`），将当前变更 `specs/<domain>/spec.md` 中的新增、修改与移除需求自动合并至项目主规格库 `.sdd/specs/`，并向用户汇报各领域合并统计与警告。',
+      '将当前变更的四向增量规格（ADDED/MODIFIED/REMOVED/RENAMED）合并至 .sdd/specs/ 活体规格库（对标 /opsx:sync）。',
+    body: '请在终端运行 `sdd sync`（无全局命令时用 `node .sdd/bin/sdd.mjs sync`），将当前变更 `specs/<domain>/spec.md` 中的四向增量规格合并至主规格库 `.sdd/specs/`，并汇报统计结果。',
   },
   {
     actionId: 'archive',
     skillName: 'sdd-archive',
+    inCoreProfile: true,
     description:
-      '归档已完成变更：自动合并增量规格至 .sdd/specs/，提炼避坑经验并迁入 .sdd/changes/archive/（对标 /opsx:archive）。',
+      '归档已完成变更：自动合并增量规格至 .sdd/specs/，提炼避坑经验并迁入 .sdd/changes/archive/（支持 --bulk 批量归档）。',
     body: `# SDD Archive — 活体规格合并与变更归档
 
-1. 将本次交付总结写入 \`05-summary.md\`，并将具有跨变更通用价值的架构约定与 \`Dead-ends\` 去重提炼至 \`.sdd/project-context.md\`（保持 ≤100 行）。
-2. 在终端运行 \`sdd archive\`：CLI 会自动校验任务完成状态、将 \`specs/\` 增量规格合并进主规格库 \`.sdd/specs/\`，并将整个变更目录干净移入 \`.sdd/changes/archive/YYYY-MM-DD-<id>/\`。
+1. 将本次交付总结写入 \`05-summary.md\`，审慎评估是否有跨变更通用红线需补充至 \`.sdd/project-context.md\`（保持 ≤100 行）。
+2. 在终端运行 \`sdd archive\`（多变更批量归档可运行 \`sdd archive --bulk\`）：CLI 会自动预检任务与规格冲突、合并增量规格进 \`.sdd/specs/\`，并将变更目录迁入 \`.sdd/changes/archive/YYYY-MM-DD-<id>/\`。
 3. 向用户输出归档路径、活体规格更新统计及交付摘要。`,
   },
+  // === 以下为 `full` 档位扩展细粒度动作（默认 `core` 档位不重复铺满 IDE 菜单，终端 CLI 随时可用） ===
   {
     actionId: 'init',
     skillName: 'sdd-init',
+    inCoreProfile: false,
     description: '在当前项目初始化 SDD (.sdd/) 工作区并自动探测适配当前 AI 编程助手',
-    body: '请在终端运行 `sdd init`（英文产物传 `--lang en`，指定工具可传 `--tools claude,omp,cursor` 或 `--tools all`），初始化 `.sdd/` 工作区与活体规格库。',
+    body: '请在终端运行 `sdd init`（预览传 `--dry-run`，英文产物传 `--lang en`，指定工具传 `--tools claude,omp`），初始化 `.sdd/` 工作区。',
   },
   {
     actionId: 'start',
     skillName: 'sdd-start',
+    inCoreProfile: false,
     description: '按分步精细模式开启新需求变更并进入 Stage 1 (Explore & Clarify)',
     body: '请在终端运行 `sdd start "$ARGUMENTS"`，遵循返回的内联探索与澄清规程写入 `01-explore-and-req.md`，完成后运行 `sdd advance` 请用户确认。',
   },
   {
     actionId: 'next',
     skillName: 'sdd-next',
-    description: '查询当前 SDD 阶段进度、获取内联专家规程与大文档精确切片',
-    body: '请在终端运行 `sdd next`，仅按需读取列出的最小上下文切片与行号选择器，遵循内联规程继续推进。',
+    inCoreProfile: false,
+    description: '查询当前 SDD 阶段进度、获取内联专家规程、作用域死路预警与大文档精确切片',
+    body: '请在终端运行 `sdd status`（或兼容别名 `sdd next`），按需读取列出的最小上下文切片与行号选择器继续推进。',
   },
   {
     actionId: 'check',
     skillName: 'sdd-check',
-    description: '执行当前阶段产物检核、RTM 覆盖率、单卡 sha256 防越界与真测试扫描',
-    body: '请在终端运行 `sdd check --run-verify`，核验产物完整性、任务卡 DAG、RTM 覆盖率、文件边界及测试真实性。',
+    inCoreProfile: false,
+    description: '执行当前阶段产物检核、RTM 覆盖率、基线差分防越界、反假测扫描或 CI 零信任门禁',
+    body: '请在终端运行 `sdd check --run-verify`（CI 模式运行 `sdd check --ci`），核验产物完整性、任务卡 DAG、RTM 覆盖率、文件边界及测试真实性。',
   },
   {
     actionId: 'advance',
     skillName: 'sdd-advance',
+    inCoreProfile: false,
     description: '推进当前 SDD 阶段或任务卡细粒度微循环子步',
     body: '请在终端运行 `sdd advance`。若返回退出码 `2`（`waiting_human_approval` 或门禁拦截），必须停下展示确认卡或先修复门禁问题，严禁同轮自行加 `--approve`！',
   },
   {
     actionId: 'approve',
     skillName: 'sdd-approve',
+    inCoreProfile: false,
     description: '人工确认放行当前 SDD 阶段确认门，进入下一阶段',
     body: '用户已明确批准当前阶段产物。请在终端运行 `sdd advance --approve` 进入下一阶段。',
   },
   {
     actionId: 'note',
     skillName: 'sdd-note',
-    description: '将关键架构决策 (--decision) 或踩坑死路 (--dead-end) 固化至 context-digest.md',
-    body: '请在终端运行 `sdd note --decision "$ARGUMENTS"` 或 `sdd note --dead-end "$ARGUMENTS"`，实时持久化关键架构决策或已排除死路。',
+    inCoreProfile: false,
+    description: '将关键架构决策 (--decision) 或自动绑定作用域的踩坑死路 (--dead-end) 固化至 context-digest.md',
+    body: '请在终端运行 `sdd note --decision "$ARGUMENTS"` 或 `sdd note --dead-end "$ARGUMENTS"`（CLI 会自动提取当前卡作用域打标）。',
   },
   {
     actionId: 'handoff',
     skillName: 'sdd-handoff',
+    inCoreProfile: false,
     description: '生成无状态跨窗口/跨宿主 SDD 会话恢复交接胶囊',
     body: '请在终端运行 `sdd handoff`，导出包含精确阶段坐标、工作区未提交文件归属与抗压缩记忆的一键恢复胶囊。',
   },
 ];
 
 /**
- * 生成 100% 跨机器可移植、零本机绝对路径硬编码的 `.sdd/bin/sdd.mjs` 启动器脚本。
+ * 按档位筛选需要安装的公开工作流动作集合（`core` 档位仅 9 个高内聚入口，砍除冗余菜单噪音）。
+ */
+export function selectActionsForProfile(profile: ProfileType = 'core'): readonly WorkflowActionDef[] {
+  if (profile === 'full') return WORKFLOW_ACTIONS;
+  return WORKFLOW_ACTIONS.filter((a) => a.inCoreProfile);
+}
+
+/**
+ * 生成 100% 跨机器可移植、零本机路径硬编码且兼容 Node >=18/20 LTS 的 `.sdd/bin/sdd.mjs` 启动器脚本：
+ * - 优先解析预编译的零依赖 `dist/cli/index.js`（直接 `node dist/cli/index.js`，不带 `--experimental-strip-types`！）；
+ * - 仅在未构建的源码开发仓回退使用 `['--experimental-strip-types', srcCliTs]`。
  */
 export function renderPortableLauncherScript(): string {
   return `#!/usr/bin/env node
@@ -235,81 +298,114 @@ import { homedir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-if (process.env.SDD_LAUNCHER_HOP === '1') {
-  console.error('SDD_LAUNCHER_RECURSION: Aborting recursive launcher invocation.');
-  process.exit(1);
-}
-
 const selfFile = realpathSync(fileURLToPath(import.meta.url));
 const selfDir = dirname(selfFile);
 const projectRoot = resolve(selfDir, '..', '..');
 
-function resolveCliEntry() {
+const hopStack = (process.env.SDD_LAUNCHER_STACK || '').split(delimiter).filter(Boolean);
+if (hopStack.includes(selfFile)) {
+  console.error('SDD_LAUNCHER_RECURSION: Aborting recursive launcher invocation.');
+  process.exit(1);
+}
+
+function probePackageRoot(pkgRoot) {
+  const distCli = join(pkgRoot, 'dist', 'cli', 'index.js');
+  if (existsSync(distCli)) return { entry: distCli, stripTypes: false };
+  const srcCli = join(pkgRoot, 'src', 'cli.ts');
+  if (existsSync(srcCli)) return { entry: srcCli, stripTypes: true };
+  return null;
+}
+
+function resolveCliTarget() {
   if (process.env.SDD_CLI_ENTRY && existsSync(process.env.SDD_CLI_ENTRY)) {
-    return resolve(process.env.SDD_CLI_ENTRY);
+    const p = resolve(process.env.SDD_CLI_ENTRY);
+    return { entry: p, stripTypes: p.endsWith('.ts') };
   }
 
   let cursor = projectRoot;
   while (true) {
-    const localCandidate = join(cursor, 'node_modules', 'aicoding-sdd-foundation', 'src', 'cli.ts');
-    if (existsSync(localCandidate)) return localCandidate;
+    const found = probePackageRoot(join(cursor, 'node_modules', 'aicoding-sdd-foundation'));
+    if (found) return found;
     const parent = dirname(cursor);
     if (parent === cursor) break;
     cursor = parent;
   }
 
-  const pathDirs = (process.env.PATH || '').split(delimiter).filter(Boolean);
+  const pathDirs = (process.env.PATH || '')
+    .split(delimiter)
+    .map((p) => p.trim().replace(/^"+|"+$/g, ''))
+    .filter(Boolean);
   for (const rawDir of pathDirs) {
     const dir = resolve(rawDir);
-    if (dir === selfDir) continue;
-    const winPkgCli = join(dir, 'node_modules', 'aicoding-sdd-foundation', 'src', 'cli.ts');
-    if (existsSync(winPkgCli)) return winPkgCli;
+    if (dir.toLowerCase() === selfDir.toLowerCase()) continue;
+    for (const candidate of [
+      join(dir, 'node_modules', 'aicoding-sdd-foundation'),
+      join(dir, '..', 'lib', 'node_modules', 'aicoding-sdd-foundation'),
+    ]) {
+      const found = probePackageRoot(candidate);
+      if (found) return found;
+    }
 
     const posixBin = join(dir, 'sdd');
     if (existsSync(posixBin)) {
       try {
         const realBin = realpathSync(posixBin);
         if (realBin !== selfFile) {
-          const siblingCli = resolve(dirname(realBin), '..', 'src', 'cli.ts');
-          if (existsSync(siblingCli)) return siblingCli;
+          for (const relUp of ['..', join('..', '..')]) {
+            const sibFound = probePackageRoot(resolve(dirname(realBin), relUp));
+            if (sibFound) return sibFound;
+          }
         }
       } catch {}
     }
   }
 
-  const xlinkCli = join(homedir(), '.hermes', 'skills', 'xlink-sdd', 'scripts', 'runtime', 'src', 'cli.ts');
-  if (existsSync(xlinkCli)) return xlinkCli;
+  if (process.platform === 'win32' && process.env.APPDATA) {
+    const appDataNpm = probePackageRoot(
+      join(process.env.APPDATA, 'npm', 'node_modules', 'aicoding-sdd-foundation')
+    );
+    if (appDataNpm) return appDataNpm;
+  }
+
+  const xlinkFound = probePackageRoot(join(homedir(), '.hermes', 'skills', 'xlink-sdd', 'scripts', 'runtime'));
+  if (xlinkFound) return xlinkFound;
   return null;
 }
 
-const cliEntry = resolveCliEntry();
-if (!cliEntry) {
+const target = resolveCliTarget();
+if (!target) {
   console.error('SDD_RUNTIME_NOT_FOUND: Install "npm i -g aicoding-sdd-foundation", "npm i -D aicoding-sdd-foundation", or set SDD_CLI_ENTRY.');
   process.exit(1);
 }
 
-const res = spawnSync(
-  process.execPath,
-  ['--experimental-strip-types', cliEntry, ...process.argv.slice(2)],
-  { stdio: 'inherit', env: { ...process.env, SDD_LAUNCHER_HOP: '1' } }
-);
+const nodeArgs = target.stripTypes
+  ? ['--experimental-strip-types', target.entry, ...process.argv.slice(2)]
+  : [target.entry, ...process.argv.slice(2)];
+
+const res = spawnSync(process.execPath, nodeArgs, {
+  stdio: 'inherit',
+  env: { ...process.env, SDD_LAUNCHER_STACK: [...hopStack, selfFile].join(delimiter) },
+});
 process.exit(res.status ?? 1);
 `;
 }
 
 /**
- * 安装全局用户级公开工作流技能（自动发现并同步 `~/.agents/skills`、`~/.omp/skills`、`~/.claude/skills`、`~/.codex/skills`、`~/.copilot/skills`、`~/.hermes/skills`）。
- * 自动化单测期间（`NODE_TEST_CONTEXT`）或自包含模式（`SDD_SKIP_GLOBAL_SKILLS=1`）自动跳过写入真实主目录。
+ * 安装全局用户级公开工作流技能（支持 `profile` 档位、自校验指纹防覆盖与 `--dry-run`）。
  */
-export function installGlobalSkills(customHomeDir?: string): GlobalInstallResult {
+export function installGlobalSkills(
+  customHomeDir?: string,
+  options: { profile?: ProfileType; dryRun?: boolean; force?: boolean; uninstall?: boolean } = {}
+): GlobalInstallResult {
   if (
     process.env.SDD_SKIP_GLOBAL_SKILLS === '1' ||
     (!customHomeDir && Boolean(process.env.NODE_TEST_CONTEXT))
   ) {
-    return { globalSkillDirs: [], installedSkillNames: [] };
+    return { globalSkillDirs: [], installedSkillNames: [], planEntries: [] };
   }
 
   const home = customHomeDir ?? homedir();
+  const ops = createReconcileFileOps(home, options.dryRun ?? false);
   const globalSkillDirs: string[] = [];
 
   const targetRoots: string[] = [join(home, '.agents', 'skills')];
@@ -324,35 +420,69 @@ export function installGlobalSkills(customHomeDir?: string): GlobalInstallResult
     }
   }
 
+  const activeActions = selectActionsForProfile(options.profile ?? 'core');
+  const activeNames = new Set(activeActions.map((a) => a.skillName));
+
   for (const targetRoot of targetRoots) {
-    mkdirSync(targetRoot, { recursive: true });
+    if (!options.dryRun && !options.uninstall) {
+      mkdirSync(targetRoot, { recursive: true });
+    }
     globalSkillDirs.push(targetRoot.replace(/\\/g, '/'));
 
+    if (options.uninstall) {
+      for (const action of WORKFLOW_ACTIONS) {
+        reconcileRemoveManagedFile(ops, join(targetRoot, action.skillName, 'SKILL.md'), 'global', {
+          force: options.force,
+        });
+      }
+      continue;
+    }
+
+    for (const action of activeActions) {
+      const targetFile = join(targetRoot, action.skillName, 'SKILL.md');
+      const raw = `---\nname: ${action.skillName}\ndescription: ${action.description}\n---\n\n${action.body}\n`;
+      reconcileWriteManagedFile(ops, targetFile, raw, 'global', { force: options.force });
+    }
+
+    // 清理从 full 切换到 core 时多出的未手改旧技能
     for (const action of WORKFLOW_ACTIONS) {
-      const dir = join(targetRoot, action.skillName);
-      mkdirSync(dir, { recursive: true });
-      const content = `---\nname: ${action.skillName}\ndescription: ${action.description}\n---\n\n${action.body}\n`;
-      writeFileSync(join(dir, 'SKILL.md'), content, 'utf8');
+      if (!activeNames.has(action.skillName)) {
+        reconcileRemoveManagedFile(ops, join(targetRoot, action.skillName, 'SKILL.md'), 'global');
+      }
     }
   }
 
   return {
     globalSkillDirs,
-    installedSkillNames: WORKFLOW_ACTIONS.map((d) => d.skillName),
+    installedSkillNames: options.uninstall ? [] : activeActions.map((d) => d.skillName),
+    planEntries: ops.getPlanEntries(),
   };
 }
 
+function renderSubagentJudgeFile(toolId: 'claude' | 'github-copilot'): string {
+  const judgeAction = WORKFLOW_ACTIONS.find((a) => a.actionId === 'judge')!;
+  if (toolId === 'claude') {
+    return `---\nname: sdd-judge\ndescription: "${judgeAction.description}"\ntools: Read, Grep, Glob, Bash\n---\n\n${judgeAction.body}\n`;
+  }
+  return `---\nname: sdd-judge\ndescription: "${judgeAction.description}"\n---\n\n${judgeAction.body}\n`;
+}
+
 /**
- * 为目标项目生成可移植启动器与 AI 工具原生技能/斜杠命令适配器。
- * - 若调用方显式传入 `explicitHosts` 或 `toolsOption`，按指定工具集生成；
- * - 若处于 `auto` 模式（默认 `sdd init`），自动探测项目中已存在的工具目录（如 `.omp`、`.cursor`、`.codebuddy`）并无感适配；
- *   若项目为空目录无任何工具文件夹，则严格只创建 `.sdd/`，保持零根目录污染！
+ * 为目标项目安装、更新或卸载 AI 工具适配器（完整支持 `--dry-run`、用户手改文件保护、`core(7+)` 极简档位与 `sdd-judge` 净室评审代理）。
  */
 export function installHostAdapters(
   projectRoot: string,
   explicitHosts: HostType[] = [],
-  toolsFlag?: string
+  toolsFlag?: string,
+  options: HostAdaptOptions = {}
 ): HostAdaptResult {
+  const dryRun = options.dryRun === true;
+  const force = options.force === true;
+  const uninstall = options.uninstall === true;
+  const profile: ProfileType = options.profile ?? 'core';
+  const delivery: DeliveryMode = options.delivery ?? 'both';
+
+  const ops = createReconcileFileOps(projectRoot, dryRun);
   const installedSkills: string[] = [];
   const updatedHostFiles: string[] = [];
   const normalizedTarget = resolve(projectRoot);
@@ -360,30 +490,66 @@ export function installHostAdapters(
   const isSelfRepo = normalizedTarget === normalizedPlugin;
   let launcherPath: string | null = null;
 
-  const globalRes = installGlobalSkills();
-
-  if (!isSelfRepo) {
-    const binDir = join(projectRoot, '.sdd', 'bin');
-    mkdirSync(binDir, { recursive: true });
-    const launcherFile = join(binDir, 'sdd.mjs');
-    writeFileSync(launcherFile, renderPortableLauncherScript(), 'utf8');
-    launcherPath = '.sdd/bin/sdd.mjs';
-
-    const sddReadmePath = join(projectRoot, '.sdd', 'README.md');
-    writeFileSync(
-      sddReadmePath,
-      renderGuidanceBlock('~/.agents/skills', 'sdd', 'node .sdd/bin/sdd.mjs') + '\n',
-      'utf8'
-    );
+  // 若显式要求 `--scope global`，仅同步全局目录后返回
+  if (options.scope === 'global') {
+    const globalOnly = installGlobalSkills(undefined, { profile, dryRun, force, uninstall });
+    return {
+      installedSkills: globalOnly.installedSkillNames.map((n) => `~/.agents/skills/${n}/SKILL.md`),
+      updatedHostFiles: [],
+      keptUserModifiedFiles: globalOnly.planEntries
+        .filter((e) => e.action === 'keep_user_modified')
+        .map((e) => e.path),
+      planEntries: globalOnly.planEntries,
+      configuredTools: [],
+      invocationHints: [],
+      launcherPath: null,
+      globalSkillDirs: globalOnly.globalSkillDirs,
+      dryRun,
+    };
   }
 
-  // 解析本次需要配置的 AI 工具列表
+  const globalRes = uninstall
+    ? { globalSkillDirs: [], installedSkillNames: [], planEntries: [] }
+    : installGlobalSkills(undefined, { profile, dryRun, force });
+
+  if (!isSelfRepo) {
+    const launcherFile = join(projectRoot, '.sdd', 'bin', 'sdd.mjs');
+    const sddReadmePath = join(projectRoot, '.sdd', 'README.md');
+    if (uninstall) {
+      if (ops.view.exists(launcherFile)) ops.removeFile(launcherFile, 'sdd');
+      if (ops.view.exists(sddReadmePath)) ops.removeFile(sddReadmePath, 'sdd');
+    } else {
+      ops.writeFile(
+        launcherFile,
+        renderPortableLauncherScript(),
+        'sdd',
+        !ops.view.exists(launcherFile)
+      );
+      launcherPath = '.sdd/bin/sdd.mjs';
+      reconcileWriteManagedFile(
+        ops,
+        sddReadmePath,
+        renderGuidanceBlock('~/.agents/skills', 'sdd', 'node .sdd/bin/sdd.mjs') + '\n',
+        'sdd',
+        { force: true }
+      );
+    }
+  }
+
+  // 解析目标工具列表
   let targetTools: AiToolSpec[] = [];
+  const isLegacyExplicitHosts = explicitHosts.length > 0 && toolsFlag === undefined;
+
   if (toolsFlag !== undefined) {
     const parsed = parseRequestedTools(toolsFlag);
     if (parsed.unknownIds.length > 0) {
-      throw new Error(
-        `UNKNOWN_AI_TOOLS: Unknown tool ID(s): ${parsed.unknownIds.join(', ')}. Tip: use "--tools agents" for universal skills or "--tools all".`
+      throw new SddCliError(
+        'UNKNOWN_AI_TOOLS',
+        `Unknown tool ID(s): ${parsed.unknownIds.join(', ')}.`,
+        {
+          target: parsed.unknownIds.join(','),
+          fix: 'sdd init --tools claude,omp,cursor',
+        }
       );
     }
     targetTools = parsed.specs;
@@ -395,137 +561,208 @@ export function installHostAdapters(
       }
     }
   } else if (!isSelfRepo) {
-    // 默认自动探测当前仓库已经存在的 AI 工具目录（空文件夹不会匹配任何项，保持零污染）
     targetTools = detectExistingProjectTools(projectRoot);
   }
 
-  // 当显式指定了项目级宿主/工具时，向 `.agents/skills/` 同步 11 个阶段专家规程副本（兼容离线覆盖与既有契约测试）
-  if (!isSelfRepo && (explicitHosts.length > 0 || (toolsFlag !== undefined && targetTools.length > 0))) {
-    const sourceSkillsDir = join(PLUGIN_ROOT, 'skills');
-    if (existsSync(sourceSkillsDir)) {
-      const skillDirs = readdirSync(sourceSkillsDir, { withFileTypes: true })
-        .filter((d) => d.isDirectory())
-        .map((d) => d.name)
-        .sort();
-
-      for (const skillName of skillDirs) {
-        const srcSkillFile = join(sourceSkillsDir, skillName, 'SKILL.md');
-        if (!existsSync(srcSkillFile)) continue;
-
-        const destSkillDir = join(projectRoot, '.agents', 'skills', skillName);
-        mkdirSync(destSkillDir, { recursive: true });
-        writeFileSync(
-          join(destSkillDir, 'SKILL.md'),
-          readFileSync(srcSkillFile, 'utf8'),
-          'utf8'
-        );
-        installedSkills.push(`.agents/skills/${skillName}/SKILL.md`);
-      }
+  // 向后兼容旧版 `hosts: ['claude', ...]` 契约（`adapter-phase4.test.ts` 校验 `.agents/skills/` 下的 11 个内置技能）
+  if (!isSelfRepo && isLegacyExplicitHosts && !uninstall) {
+    const stageNames = Object.keys(EMBEDDED_STAGE_SKILLS).sort();
+    for (const skillName of stageNames) {
+      const destFile = join(projectRoot, '.agents', 'skills', skillName, 'SKILL.md');
+      reconcileWriteManagedFile(ops, destFile, EMBEDDED_STAGE_SKILLS[skillName], 'agents', {
+        force,
+      });
+      installedSkills.push(`.agents/skills/${skillName}/SKILL.md`);
     }
-  } else {
+  } else if (!uninstall) {
     for (const skillName of globalRes.installedSkillNames) {
       installedSkills.push(`~/.agents/skills/${skillName}/SKILL.md`);
     }
   }
 
+  // 选择本次激活的工作流动作集合（legacy hosts 保持包含 start/next 以兼容旧测试；其余默认使用精炼 core 档位）
+  const activeActions = isLegacyExplicitHosts
+    ? WORKFLOW_ACTIONS
+    : selectActionsForProfile(profile);
+  const activeSkillSet = new Set(activeActions.map((a) => a.skillName));
+  const activeActionIdSet = new Set(activeActions.map((a) => a.actionId));
+
+  const includeSkills = delivery === 'skills' || delivery === 'both';
+  const includeCommands = delivery === 'commands' || delivery === 'both';
+
   const skillBasePrefix =
     targetTools.length > 0 && !isSelfRepo ? '.agents/skills' : '~/.agents/skills';
-  const sddCmd = 'sdd';
   const fallbackCmd = isSelfRepo ? 'npm run sdd --' : 'node .sdd/bin/sdd.mjs';
-  const guidanceBlock = renderGuidanceBlock(skillBasePrefix, sddCmd, fallbackCmd);
+  const guidanceBlock = renderGuidanceBlock(skillBasePrefix, 'sdd', fallbackCmd);
 
-  // 为每个目标工具生成其专属目录的公开工作流技能与原生格式斜杠命令文件
+  let wroteSharedAgentsSkills = false;
+
   for (const tool of targetTools) {
     if (isSelfRepo) continue;
 
-    // 1. 若工具拥有独立于 `.agents/skills` 的项目级技能目录（如 `.omp/skills`、`.codebuddy/skills`、`.trae/skills`），写入流式工作流技能
-    if (tool.skillsRelDir !== '.agents/skills') {
-      for (const action of WORKFLOW_ACTIONS) {
-        const skillDir = join(projectRoot, tool.skillsRelDir, action.skillName);
-        mkdirSync(skillDir, { recursive: true });
-        writeFileSync(
-          join(skillDir, 'SKILL.md'),
-          `---\nname: ${action.skillName}\ndescription: ${action.description}\n---\n\n${action.body}\n`,
-          'utf8'
-        );
-      }
-    } else if (explicitHosts.length === 0 && toolsFlag === undefined) {
-      // 自动探测模式下为共享 `.agents/skills` 补充公开工作流技能
-      for (const action of WORKFLOW_ACTIONS) {
-        const skillDir = join(projectRoot, '.agents', 'skills', action.skillName);
-        mkdirSync(skillDir, { recursive: true });
-        writeFileSync(
-          join(skillDir, 'SKILL.md'),
-          `---\nname: ${action.skillName}\ndescription: ${action.description}\n---\n\n${action.body}\n`,
-          'utf8'
-        );
+    // 1. 投递工作流技能（在 win32 下绝不创建易抛 EPERM 的目录软链；共享 `.agents/skills` 的多工具只写一次防重复！）
+    if (includeSkills || tool.commandFormat === 'none') {
+      const isSharedAgentsDir = tool.skillsRelDir === '.agents/skills';
+      if (!(isSharedAgentsDir && (wroteSharedAgentsSkills || isLegacyExplicitHosts))) {
+        if (isSharedAgentsDir) wroteSharedAgentsSkills = true;
+
+        if (uninstall) {
+          for (const action of WORKFLOW_ACTIONS) {
+            reconcileRemoveManagedFile(
+              ops,
+              join(projectRoot, tool.skillsRelDir, action.skillName, 'SKILL.md'),
+              tool.id,
+              { force }
+            );
+          }
+        } else {
+          for (const action of activeActions) {
+            const skillPath = join(projectRoot, tool.skillsRelDir, action.skillName, 'SKILL.md');
+            const rawSkill = `---\nname: ${action.skillName}\ndescription: ${JSON.stringify(action.description)}\n---\n\n${action.body}\n`;
+            reconcileWriteManagedFile(ops, skillPath, rawSkill, tool.id, { force });
+            if (!isLegacyExplicitHosts) {
+              const rel = `${tool.skillsRelDir}/${action.skillName}/SKILL.md`.replace(/\\/g, '/');
+              if (!installedSkills.includes(rel)) installedSkills.push(rel);
+            }
+          }
+          // 清理从 full 切回 core 时多余的未手改技能文件
+          for (const action of WORKFLOW_ACTIONS) {
+            if (!activeSkillSet.has(action.skillName)) {
+              reconcileRemoveManagedFile(
+                ops,
+                join(projectRoot, tool.skillsRelDir, action.skillName, 'SKILL.md'),
+                tool.id
+              );
+            }
+          }
+        }
       }
     }
 
-    // 2. 生成该工具原生格式的命令/工作流/提示词文件（Markdown / `.prompt.md` / `.prompt` / Gemini `.toml`）
+    // 2. 投递原生斜杠命令/提示词文件（支持 `--delivery skills` 干净跳过或回收旧命令文件）
     if (tool.commandsRelDir && tool.commandFormat !== 'none') {
       const cmdDir = join(projectRoot, tool.commandsRelDir);
-      mkdirSync(cmdDir, { recursive: true });
+      const fileFormat =
+        tool.commandFormat === 'gemini-toml'
+          ? 'toml'
+          : tool.commandFormat === 'continue-prompt'
+            ? 'continue-prompt'
+            : 'markdown';
 
-      for (const action of WORKFLOW_ACTIONS) {
-        if (action.actionId === 'router') continue;
-        const rendered = renderToolCommandFile(
-          tool,
-          action.actionId,
-          action.description,
-          action.body
-        );
-        if (rendered) {
-          writeFileSync(join(cmdDir, rendered.fileName), rendered.content, 'utf8');
-          updatedHostFiles.push(
-            `${tool.commandsRelDir}/${rendered.fileName}`.replace(/\\/g, '/')
-          );
-        }
-      }
-
-      // Claude 额外保持扁平 `.claude/commands/sdd-<id>.md` 兼容，使 `/sdd:propose` 与 `/sdd-propose` 双语法皆可用
-      if (tool.id === 'claude') {
-        const flatClaudeDir = join(projectRoot, '.claude', 'commands');
-        mkdirSync(flatClaudeDir, { recursive: true });
+      if (uninstall || !includeCommands) {
         for (const action of WORKFLOW_ACTIONS) {
           if (action.actionId === 'router') continue;
-          const flatName = `sdd-${action.actionId}.md`;
-          writeFileSync(
-            join(flatClaudeDir, flatName),
-            `---\ndescription: ${action.description}\n---\n\n${action.body}\n`,
-            'utf8'
+          const rendered = renderToolCommandFile(tool, action.actionId, action.description, action.body);
+          if (rendered) {
+            reconcileRemoveManagedFile(ops, join(cmdDir, rendered.fileName), tool.id, { force });
+          }
+          if (tool.id === 'claude') {
+            reconcileRemoveManagedFile(
+              ops,
+              join(projectRoot, '.claude', 'commands', `sdd-${action.actionId}.md`),
+              tool.id,
+              { force }
+            );
+          }
+        }
+      } else {
+        for (const action of activeActions) {
+          if (action.actionId === 'router') continue;
+          const rendered = renderToolCommandFile(
+            tool,
+            action.actionId,
+            action.description,
+            action.body
           );
-          updatedHostFiles.push(`.claude/commands/${flatName}`);
+          if (rendered) {
+            reconcileWriteManagedFile(ops, join(cmdDir, rendered.fileName), rendered.content, tool.id, {
+              format: fileFormat,
+              force,
+            });
+            updatedHostFiles.push(`${tool.commandsRelDir}/${rendered.fileName}`.replace(/\\/g, '/'));
+          }
+        }
+
+        // 清理非当前档位的冗余命令文件
+        for (const action of WORKFLOW_ACTIONS) {
+          if (action.actionId === 'router' || activeActionIdSet.has(action.actionId)) continue;
+          const rendered = renderToolCommandFile(tool, action.actionId, action.description, action.body);
+          if (rendered) {
+            reconcileRemoveManagedFile(ops, join(cmdDir, rendered.fileName), tool.id);
+          }
+        }
+
+        // 仅在 legacy explicitHosts 模式下生成旧版扁平 `.claude/commands/sdd-*.md`，常规模式消除 Claude 双份重复菜单！
+        if (tool.id === 'claude' && isLegacyExplicitHosts) {
+          const flatClaudeDir = join(projectRoot, '.claude', 'commands');
+          for (const action of activeActions) {
+            if (action.actionId === 'router') continue;
+            const flatName = `sdd-${action.actionId}.md`;
+            reconcileWriteManagedFile(
+              ops,
+              join(flatClaudeDir, flatName),
+              `---\ndescription: ${JSON.stringify(action.description)}\n---\n\n${action.body}\n`,
+              tool.id,
+              { force }
+            );
+            updatedHostFiles.push(`.claude/commands/${flatName}`);
+          }
         }
       }
     }
 
-    // 3. 按需维护宿主级引导文件（仅在显式请求或文件已存在时无损更新标记块）
-    if (tool.guidanceFile && (explicitHosts.length > 0 || toolsFlag !== undefined)) {
+    // 3. 为支持原生自定义子 Agent 的宿主（Claude / GitHub Copilot）投递只读净室裁判代理 `sdd-judge`
+    if (tool.id === 'claude' || tool.id === 'github-copilot') {
+      const agentRelPath =
+        tool.id === 'claude'
+          ? '.claude/agents/sdd-judge.md'
+          : '.github/agents/sdd-judge.agent.md';
+      const agentAbsPath = join(projectRoot, agentRelPath);
+      if (uninstall) {
+        reconcileRemoveManagedFile(ops, agentAbsPath, tool.id, { force });
+      } else {
+        reconcileWriteManagedFile(ops, agentAbsPath, renderSubagentJudgeFile(tool.id), tool.id, {
+          force,
+        });
+        updatedHostFiles.push(agentRelPath);
+      }
+    }
+
+    // 4. 维护宿主引导标记块（严格保留用户原有内容）
+    if (tool.guidanceFile && (explicitHosts.length > 0 || toolsFlag !== undefined || uninstall)) {
       const targetGuidance = join(projectRoot, tool.guidanceFile);
-      mkdirSync(dirname(targetGuidance), { recursive: true });
-      if (tool.id === 'cursor') {
+      if (uninstall) {
+        removeMarkedBlockInOps(ops, targetGuidance, tool.id);
+      } else if (tool.id === 'cursor') {
         const cursorHeader =
           '---\ndescription: SDD (Spec-Driven Development) Fluid Workflow & Guardrails\nalwaysApply: true\n---\n\n';
-        if (!existsSync(targetGuidance)) {
-          writeFileSync(targetGuidance, `${cursorHeader}${guidanceBlock}\n`, 'utf8');
+        if (!ops.view.exists(targetGuidance)) {
+          ops.writeFile(targetGuidance, `${cursorHeader}${guidanceBlock}\n`, tool.id, true);
         } else {
-          upsertMarkedBlock(targetGuidance, guidanceBlock);
+          upsertMarkedBlockInOps(ops, targetGuidance, guidanceBlock, tool.id);
         }
         updatedHostFiles.push(tool.guidanceFile);
-      } else if (upsertMarkedBlock(targetGuidance, guidanceBlock)) {
+      } else if (upsertMarkedBlockInOps(ops, targetGuidance, guidanceBlock, tool.id)) {
         updatedHostFiles.push(tool.guidanceFile);
       }
     }
   }
 
+  const planEntries = ops.getPlanEntries();
+  const keptUserModifiedFiles = planEntries
+    .filter((e) => e.action === 'keep_user_modified')
+    .map((e) => e.path);
+
   return {
     installedSkills,
     updatedHostFiles,
-    configuredTools: targetTools.map((t) => t.id),
-    invocationHints: formatToolInvocationGuide(targetTools),
+    keptUserModifiedFiles,
+    planEntries,
+    configuredTools: uninstall ? [] : targetTools.map((t) => t.id),
+    invocationHints: uninstall ? [] : formatToolInvocationGuide(targetTools),
     launcherPath,
     globalSkillDirs: globalRes.globalSkillDirs,
+    dryRun,
   };
 }
 
@@ -536,32 +773,37 @@ function renderGuidanceBlock(
 ): string {
   return `${SDD_MARKER_START}
 ## SDD (Spec-Driven Development) Fluid Workflow & Guardrails
-本项目已启用轻量级 SDD 规范驱动开发引擎（融合 OpenSpec 极简流式体验 + 单卡 \`sha256\` 防篡改护栏 + \`.sdd/specs/\` 活体规格库，技能位于 \`${skillBasePrefix}/sdd*/SKILL.md\`）。
+本项目已启用工业级 SDD 规范驱动开发引擎（融合极简流式提案 + 单卡基线差分无损沙箱 + \`.sdd/specs/\` 活体规格库 + \`sdd-judge\` 净室双盲验收，技能位于 \`${skillBasePrefix}/sdd*/SKILL.md\`）。
 
-### 一、 在 AI 对话框中最常用的 4 步丝滑工作流：
-1. **探索想法**：\`/sdd-explore\`（或 \`/sdd:explore\` / Codex \`$sdd-explore\`）— 零负担分析存量代码与方案，不建空目录
+### 一、 在 AI 对话框中最常用的丝滑工作流：
+1. **探索想法**：\`/sdd-explore\`（或 \`/sdd:explore\` / Codex \`$sdd-explore\`）— 零负担分析存量调用链与方案，不建空目录
 2. **一键立项**：\`/sdd-propose <需求描述>\` — 一步生成需求、增量规格、精炼设计与原子任务卡，**编码前仅需审核 1 次**
-3. **流式实现**：\`/sdd-apply\` — 逐卡受控实现并用 \`${sddCmd} done --run-verify\` 一键完成真测验证与文件快照锁卡
-4. **合并归档**：\`/sdd-archive\` — 自动将增量规格合入 \`.sdd/specs/\` 活体规格库，并将变更归档至 \`.sdd/changes/archive/\`
+3. **受控实现**：\`/sdd-apply\` — 逐卡受控编码，用 \`${sddCmd} done --run-verify\` 签发回执锁卡，走入死胡同时用 \`${sddCmd} revert-card\` 无损回滚
+4. **双盲验收与归档**：\`/sdd-verify\`（调度只读 \`sdd-judge\` 净室验收）$\rightarrow$ \`/sdd-archive\`（合并活体规格并迁入 \`archive/\`）
 
-### 二、 核心终端 CLI 命令（优先运行 \`${sddCmd}\`，无全局命令时运行 \`${fallbackCmd}\`）：
+### 二、 核心终端 CLI 命令（任意子目录可直接运行 \`${sddCmd}\`，无全局命令时运行 \`${fallbackCmd}\`）：
 | 命令 | 作用说明 |
 | :--- | :--- |
-| \`${sddCmd} propose "<标题>" [--id <slug>] [--finish]\` | 一键创建完整规划骨架，起草完毕后 \`--finish\` 提交唯一一次蓝图审核门 |
-| \`${sddCmd} done [T01] [--run-verify]\` | 单卡一键完成实测、测试反作弊扫描、\`sha256\` 快照锁卡并切换下一张卡 |
-| \`${sddCmd} list [--specs] [--archived]\` / \`${sddCmd} show [id]\` | 查看所有活动变更进度、历史归档或 \`.sdd/specs/\` 系统活体规格 |
-| \`${sddCmd} sync\` / \`${sddCmd} archive\` | 将变更增量规格自动合并至 \`.sdd/specs/\`，或一键完成合并与目录归档迁移 |
-| \`${sddCmd} next [--slice]\` / \`${sddCmd} check [--run-verify]\` | 获取当前内联规程与大文档精确章节切片，或运行越界与假测扫描 |
-| \`${sddCmd} note\` / \`${sddCmd} handoff\` / \`${sddCmd} doctor\` | 记录架构决策与死路、生成跨窗口恢复胶囊、诊断工作区与工具适配健康度 |
+| \`${sddCmd} propose "<标题>" [--id <slug>] [--finish]\` | 一键创建完整规划骨架，起草完毕后 \`--finish\` 提交蓝图审核门 |
+| \`${sddCmd} status [--slice]\` / \`${sddCmd} instructions [id]\` | 查看产物依赖图、激活卡片、作用域死路预警及大设计文档精确切片 |
+| \`${sddCmd} done [T01] [--run-verify]\` / \`${sddCmd} revert-card\` | 单卡一键实测锁卡推进，或探索失败时字节级无损回滚本卡增量并记录死路 |
+| \`${sddCmd} check [--run-verify] [--packet] [--ci]\` | 运行基线越界与反假测扫描、导出净室双盲评审包或执行 CI 零信任门禁 |
+| \`${sddCmd} list [--specs] [--archived]\` / \`${sddCmd} show [id] [--ref <repo>]\` | 查看变更进度、\`.sdd/specs/\` 活体规格或跨仓只读引用规格 |
+| \`${sddCmd} sync\` / \`${sddCmd} archive [--bulk]\` | 四向合并增量规格至主规格库，或完成原子预检归档 |
 ${SDD_MARKER_END}`;
 }
 
-function upsertMarkedBlock(filePath: string, block: string): boolean {
-  if (!existsSync(filePath)) {
-    writeFileSync(filePath, `${block}\n`, 'utf8');
+function upsertMarkedBlockInOps(
+  ops: ReconcileFileOps,
+  filePath: string,
+  block: string,
+  ownerTool: string
+): boolean {
+  if (!ops.view.exists(filePath)) {
+    ops.writeFile(filePath, `${block}\n`, ownerTool, true);
     return true;
   }
-  const existing = readFileSync(filePath, 'utf8');
+  const existing = ops.view.readText(filePath);
   const startIdx = existing.indexOf(SDD_MARKER_START);
   const endIdx = existing.indexOf(SDD_MARKER_END);
   if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
@@ -569,13 +811,42 @@ function upsertMarkedBlock(filePath: string, block: string): boolean {
       existing.slice(0, startIdx) +
       block +
       existing.slice(endIdx + SDD_MARKER_END.length);
-    writeFileSync(filePath, updated, 'utf8');
+    if (updated === existing) {
+      ops.recordUnchanged(filePath, ownerTool);
+    } else {
+      ops.writeFile(filePath, updated, ownerTool, false);
+    }
     return true;
   }
   if (existing.includes('aicoding-sdd-foundation')) {
     return false;
   }
   const separator = existing.endsWith('\n') ? '\n' : '\n\n';
-  writeFileSync(filePath, `${existing}${separator}${block}\n`, 'utf8');
+  ops.writeFile(filePath, `${existing}${separator}${block}\n`, ownerTool, false);
   return true;
+}
+
+function removeMarkedBlockInOps(
+  ops: ReconcileFileOps,
+  filePath: string,
+  ownerTool: string
+): void {
+  if (!ops.view.exists(filePath)) return;
+  const existing = ops.view.readText(filePath);
+  const startIdx = existing.indexOf(SDD_MARKER_START);
+  const endIdx = existing.indexOf(SDD_MARKER_END);
+  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) return;
+
+  const before = existing.slice(0, startIdx).trimEnd();
+  const after = existing.slice(endIdx + SDD_MARKER_END.length).trimStart();
+  const rest = [before, after].filter(Boolean).join('\n\n');
+  const isEmptyCursorStub =
+    /^---\ndescription:\s*SDD \(Spec-Driven Development\)[^\n]*\nalwaysApply:\s*true\n---$/s.test(
+      rest.trim()
+    );
+  if (!rest || isEmptyCursorStub) {
+    ops.removeFile(filePath, ownerTool);
+  } else {
+    ops.writeFile(filePath, `${rest}\n`, ownerTool, false);
+  }
 }

@@ -14,14 +14,22 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import {
   normalizeRelPath,
   type ArtifactLanguage,
+  type ResolvedLifecycleAction,
   type StageName,
 } from './schema.ts';
+import { getLifecycleHooksForStage, resolveLifecycleHookActions } from './lifecycle.ts';
+import { recallScopeMatchedDeadEnds } from './memory.ts';
 import { scanAndSyncTaskCards } from './frontmatter.ts';
-import { listLivingSpecs, renderDeltaSpecTemplate } from './specs.ts';
+import {
+  detectParallelChangeConflicts,
+  listLivingSpecs,
+  renderDeltaSpecTemplate,
+  resolveCrossRepoReferences,
+} from './specs.ts';
 import { computeDesignContextSlice } from './slicer.ts';
 import {
   parseTrackedTasksFromMarkdown,
@@ -49,7 +57,7 @@ export interface WorkflowArtifactDef {
   id: string;
   /** 对应宏观阶段名（用于匹配 `config.rules` 注入） */
   stage: Exclude<StageName, 'archived'>;
-  /** 生成的相对路径或通配模式（如 `"01-explore-and-req.md"` 或 `"specs/**/spec.md"`） */
+  /** 生成的相对路径或通配模式（如 `"01-explore-and-req.md"` 或 `"specs/<domain>/spec.md"`） */
   generates: string;
   /** 简明职责描述 */
   description: string;
@@ -102,6 +110,7 @@ export interface ChangeGraphStatusReport {
   artifacts: GraphArtifactStatus[];
   nextReadyArtifacts: string[];
   taskProgress: { completed: number; total: number; remaining: number };
+  conflictWarnings?: string[];
 }
 
 /** `sdd instructions <artifactId> --json` 返回的单产物精准指令包 */
@@ -150,6 +159,15 @@ export interface CompiledApplyInstructions {
   contextFiles: Record<string, string[]>;
   digestSummary?: string;
   rules?: string[];
+  activeScopeWarnings?: string[];
+  referencedRepos?: Array<{
+    id: string;
+    path: string;
+    available: boolean;
+    specs: Array<{ domain: string; summary: string }>;
+    fetchExample: string;
+  }>;
+  lifecycleActions?: ResolvedLifecycleAction[];
   instruction: string;
 }
 
@@ -463,7 +481,7 @@ function resolveExistingArtifactFiles(changeDir: string, generatesPattern: strin
         const abs = join(dir, e.name);
         if (e.isDirectory()) walk(abs);
         else if (e.isFile() && e.name.toLowerCase() === 'spec.md') {
-          const rel = normalizeRelPath(abs.slice(changeDir.length + 1));
+          const rel = normalizeRelPath(relative(changeDir, abs));
           if (isSubstantiveMarkdown(abs)) hits.push(rel);
         }
       }
@@ -476,7 +494,7 @@ function resolveExistingArtifactFiles(changeDir: string, generatesPattern: strin
     const tasksDir = join(changeDir, 'tasks');
     if (!existsSync(tasksDir)) return [];
     return readdirSync(tasksDir)
-      .filter((f) => /^T\d+.*\.md$/i.test(f))
+      .filter((f) => /^T\d+.*\.md$/i.test(f) && isSubstantiveMarkdown(join(tasksDir, f)))
       .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
       .map((f) => `tasks/${f}`);
   }
@@ -575,6 +593,11 @@ export function computeChangeGraphStatus(
   const totalTasks = syncedCards.length;
   const completedTasks = syncedCards.filter((t) => t.status === 'done').length;
 
+  const conflicts =
+    state.stage !== 'archived'
+      ? detectParallelChangeConflicts(projectRoot, state.changeId).map((c) => c.detail)
+      : [];
+
   return {
     ok: true,
     changeId: state.changeId,
@@ -593,6 +616,7 @@ export function computeChangeGraphStatus(
       total: totalTasks,
       remaining: Math.max(0, totalTasks - completedTasks),
     },
+    ...(conflicts.length > 0 ? { conflictWarnings: conflicts } : {}),
   };
 }
 
@@ -743,12 +767,32 @@ export function compileApplyInstructions(
     ? readFileSync(digestPath, 'utf8').trim()
     : undefined;
 
+  const inExecutableStage =
+    state.stage === 'implement' ||
+    state.stage === 'verify' ||
+    state.stage === 'archive' ||
+    state.stage === 'archived';
   let applyState: CompiledApplyInstructions['state'] = 'ready';
-  if (missingPrereqs.length > 0 && synced.length === 0) {
+  if (missingPrereqs.length > 0 || synced.length === 0 || !inExecutableStage) {
     applyState = 'blocked';
   } else if (total > 0 && remaining === 0) {
     applyState = 'all_done';
   }
+
+  const scopeWarnings = pendingCard
+    ? recallScopeMatchedDeadEnds(projectRoot, state.changeId, pendingCard.writeScope)
+    : [];
+  const refs = resolveCrossRepoReferences(projectRoot, cfg.references).map((r) => ({
+    id: r.id,
+    path: r.path,
+    available: r.available,
+    specs: r.specs,
+    fetchExample: r.fetchExample,
+  }));
+  const lc = resolveLifecycleHookActions(
+    cfg.lifecycle,
+    getLifecycleHooksForStage('implement')
+  ).actions;
 
   return {
     ok: true,
@@ -776,6 +820,9 @@ export function compileApplyInstructions(
     contextFiles,
     ...(digestSummary ? { digestSummary } : {}),
     ...(cfg.rules?.implement ? { rules: cfg.rules.implement } : {}),
+    ...(scopeWarnings.length > 0 ? { activeScopeWarnings: scopeWarnings } : {}),
+    ...(refs.length > 0 ? { referencedRepos: refs } : {}),
+    ...(lc.length > 0 ? { lifecycleActions: lc } : {}),
     instruction:
       applyState === 'blocked'
         ? `缺少进入编码所需的前置产物 (${missingPrereqs.join(', ')})，请先运行 \`sdd instructions ${missingPrereqs[0]}\` 完成规划。`

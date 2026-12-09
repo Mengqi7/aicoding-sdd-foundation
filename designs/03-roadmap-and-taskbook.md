@@ -141,3 +141,35 @@ flowchart LR
 | **P6-T01** | **活体规格库（Living Specs）与增量 Delta 自动合并归档引擎** | `src/core/specs.ts` *(新增)* | 支持解析中英文 `ADDED / MODIFIED / REMOVED` 需求块并幂等合并至 `.sdd/specs/<domain>/spec.md`；`sdd archive` 自动完成规格合并并将变更目录移入 `.sdd/changes/archive/YYYY-MM-DD-<id>/`。 |
 | **P6-T02** | **21+ 主流 AI 编程助手自动探测与原生命令生成注册表** | `src/adapters/toolRegistry.ts` *(新增)*<br>`src/adapters/hostAdapter.ts` | 原生适配 `omp (oh-my-pi)`、`claude`、`codex`、`cursor`、`copilot`、`codebuddy`、`trae`、`cline`、`roocode`、`devin/windsurf`、`kiro`、`gemini (.toml)`、`continue (.prompt)`、`qwen`、`lingma`、`qoder`、`opencode`、`dsh`、`kimi`、`hermes`、`agents`；`sdd init` 自动探测已存在工具目录并打印专属调用提示，`sdd update` 一键刷新。 |
 | **P6-T03** | **OpenSpec 同款丝滑流式命令（`propose / done / list / show / sync / archive / doctor`）与规则注入** | `src/core/schema.ts`<br>`src/core/navigator.ts`<br>`src/cli.ts`<br>`README.md` | 实现一键提案 `sdd propose`、单卡一键实测打卡 `sdd done [--run-verify]`（内置 `sha256` 快照与假测拦截并自动勾选 `03-tasks.md` 复选框）、全景列表 `sdd list [--specs] [--archived]`、详情 `sdd show`、诊断 `sdd doctor` 及 `config.rules` 注入；全套中文注释与回归测试 100% 通过，升级版本至 **v3.0.0**。 |
+
+---
+
+## 六、 Phase 7 ~ Phase 9（v4.0 产品级工程化跃升 — 经三方专家架构评审收敛定稿版）
+
+> **评审修正基线**：经首席系统架构师、AI Harness 可靠性专家与 VP 产品/DX 专家联合盲审，砍除了初版中违反 `AGENTS.md` 红线或低 ROI 的膨胀设计（CAS 文件锁全局 Store、零 AST 多语言正则 `sdd impact`、4-Shell 补全安装器、Schema Fork 与 `view` TUI），将研发重心精准锁定在 **“双内核清债归一 + 7 技能极简表面 + 无损基线沙箱 + 零误杀反假测与净室双盲验收”**。
+> **权威详细设计依据**：[**`designs/08-productization-and-openspec-fusion-design.md` (Rev.2)**](08-productization-and-openspec-fusion-design.md) & 待开发能力总表 [**`designs/05-evolution-backlog.md` §三**](05-evolution-backlog.md)。
+
+### 📌 Phase 7（v4.0-Alpha）：内核清债归一、零依赖编译分发与无感安全底座
+
+| 任务卡 ID | 对应能力 | 任务名称 | 核心产出目录 / 模块 | 验收标准（Verification Criteria） |
+| :--- | :--- | :--- | :--- | :--- |
+| **P7-T01** | `CAP-000`<br>`CAP-007` | **双内核合一（`workflowEngine`）、阶段规程物理隔离与文档-代码声明自检门禁** | `protocols/*`<br>`src/core/workflowEngine.ts`<br>`tests/governance/docs-and-skills-claims.test.ts` | 消除 786 行 `artifactGraph.ts` 悬空死代码并与 `navigator.ts` 合一，正式打通 `status` 与 `instructions`；迁出内部规程至 `protocols/` 根治 `sdd-explore` 重名覆盖 Bug；修复手动勾选 `[x]` 绕过验证漏洞；上线 `docs-claims` 自动化门禁测试。 |
+| **P7-T02** | `CAP-001`<br>`CAP-002` | **内存资产编译（`assets.ts`）、Node 20 标准 ESM `dist/` 构建与 12 动词纯净 CLI** | `scripts/generate-embedded-assets.mjs`<br>`scripts/build.mjs`<br>`src/cli/*` & `src/commands/*` | 彻底告别运行时 `--experimental-strip-types`，产出兼容 Node >=18/20 LTS 的零依赖 `dist/`（同步升级 `.sdd/bin/sdd.mjs` 与 `package-xlink.mjs`）；CLI 收敛为 ≤12 个核心动词，所有报错保证 stdout 唯一合法 JSON + `diagnostic.fix` 且保留 `0/1/2` 退出码。 |
+| **P7-T03** | `CAP-004` | **遇 `.git` 封顶的向上寻根与按分支索引的 `.sdd/.local/session.json`** | `src/core/rootResolver.ts` | 任意深度子目录自动向上定位 `.sdd/`（遇 `.git` 边界封顶防嵌套 Worktree 穿透）；`session.json` 按分支键 `byBranch[branch]` 隔离活动变更并自动写入 `.sdd/.gitignore`，解决切分支串号与多人并行冲突。 |
+| **P7-T04** | `CAP-003` | **虚拟文件系统（`--dry-run`）、内嵌指纹防覆盖对账与 `core(7)` 极简安装器** | `src/core/fileView.ts`<br>`src/core/reconcile.ts`<br>`src/adapters/hostAdapter.ts` | 默认 `profile: core`（仅装 `sdd` 路由 + 6 核心技能）与 `delivery: skills`（Win32 二级目录安全拷贝零 `EPERM`）；内嵌 `sdd-content-sha256` 100% 保护用户手改文件（`keep_user_modified`）；支持 `--dry-run` 与 `--uninstall`。 |
+
+### 📌 Phase 8（v4.0-Beta）：四大独创核心壁垒的工业级确定性强化
+
+| 任务卡 ID | 对应能力 | 任务名称 | 核心产出目录 / 模块 | 验收标准（Verification Criteria） |
+| :--- | :--- | :--- | :--- | :--- |
+| **P8-T01** | `CAP-008` | **基于 `git hash-object` 的开工基线差分沙箱与字节级无损 `sdd revert-card`** | `src/core/sandbox.ts`<br>`src/commands/execution.ts` | 统一收敛至单一 `.sdd/.local/sandbox/<id>.json`；开工前保存脏文件 Git `blobOid` / 本地有界备份，真增量归因实现存量脏工作区 `sdd done` 零误报；`sdd revert-card` 字节级无损恢复卡前未提交改动并强制记录死路。 |
+| **P8-T02** | `CAP-009` | **校准版零误杀反假测守卫（`testGuard`）与 LF 归一化最新持有者回执** | `src/core/testGuard.ts` | 修复正则单引号词法 Bug 与等长字符串恒真误报；精准拦截常量/纯变量恒真断言与 `echo/true` 假 `verifyCmd`；在 `state.json` 记录 LF 归一化哈希并支持后序合法卡片覆盖继承，跨 Win/Linux 零假失效。 |
+| **P8-T03** | `CAP-011` | **零参数自动作用域死路打标、跨归档精准召回与关联规格反向提示** | `src/core/memory.ts` | `sdd note --dead-end` 零参数自动提取激活卡 `writeScope` 与脏文件打标；`sdd status / instructions` 自动跨当前与最近 20 个归档变更置顶 `<=5` 条相关死路与关联 `.sdd/specs/` 领域提示。 |
+| **P8-T04** | `CAP-010` | **有界净室评审包（`sdd check --packet` + `sdd-judge`）与 `git diff` 驱动的 `check --ci`** | `src/commands/verification.ts`<br>`src/adapters/hostAdapter.ts` | 生成 `<=32KB` 净室评审包并配套只读 `sdd-judge` 子代理规程彻底闭环 `ISS-006`；`sdd check --ci [--base]` 基于 `git diff <merge-base>...HEAD` 在干净 CI 检出下精准拦截越界提交、未闭合 RTM 与假测试。 |
+
+### 📌 Phase 9（v4.0-GA）：轻量级多变更冲突治理、纯声明式钩子与跨仓规格协同
+
+| 任务卡 ID | 对应能力 | 任务名称 | 核心产出目录 / 模块 | 验收标准（Verification Criteria） |
+| :--- | :--- | :--- | :--- | :--- |
+| **P9-T01** | `CAP-006` | **多活跃变更冲突内联预警、预检原子批量归档（`--bulk`）与安全 `lifecycle` 钩子** | `src/core/specs.ts`<br>`src/core/lifecycle.ts` | `status/check/doctor` 自动预警跨变更 `writeScope` 与同领域规格冲突；`sdd archive --bulk` 全内存预检零脏写；严格模式纯声明式 Agent `lifecycle` 钩子（零 Shell RCE）。 |
+| **P9-T02** | `CAP-005` | **无状态跨仓只读规格引用索引（Config `references`）与可选单文件二进制发布** | `src/core/specs.ts`<br>`scripts/build-binary.mjs` | 零文件锁支持配置相对路径引用前后端/算法兄弟仓 `.sdd/specs/`，按需注入 `<=4KB` 摘要目录与 `sdd show --ref`；提供可选跨平台单文件二进制构建脚本，发布 **v4.0.0 GA**。 |

@@ -17,21 +17,28 @@
  */
 
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   assertValidChangeId,
   normalizeRelPath,
+  scopesOverlap,
+  SddCliError,
   type ArtifactLanguage,
+  type CrossRepoReference,
 } from './schema.ts';
+import { writeTextFileAtomic } from './fileView.ts';
+import { getSddLocalDir, writeLocalSessionActiveChange } from './rootResolver.ts';
 import {
   buildCodeFenceMask,
   parseTrackedTasksFromMarkdown,
@@ -156,12 +163,44 @@ export function getArchiveRoot(projectRoot: string): string {
   return join(getSddRoot(projectRoot), 'changes', 'archive');
 }
 
-/** 校验目标路径在词法上严格位于允许根目录内部，防止路径逃逸 */
+/**
+ * 校验目标路径在词法与物理符号链接解析后均严格位于允许根目录内部（拦截 Windows 跨盘符与软链逃逸）。
+ */
 function assertPathWithinRoot(allowedRoot: string, targetPath: string): void {
-  const rel = relative(resolve(allowedRoot), resolve(targetPath));
-  if (rel === '..' || rel.startsWith(`..\\`) || rel.startsWith('../')) {
-    throw new Error(`SPEC_PATH_ESCAPE: Path escapes allowed spec directory: ${targetPath}`);
+  const rootResolved = resolve(allowedRoot);
+  const targetResolved = resolve(targetPath);
+  const rel = relative(rootResolved, targetResolved);
+  if (!rel || rel === '.' || rel === '..' || rel.startsWith('..\\') || rel.startsWith('../') || isAbsolute(rel)) {
+    throw new SddCliError(
+      'SPEC_PATH_ESCAPE',
+      `Path escapes allowed spec directory: ${targetPath}`,
+      { target: targetPath }
+    );
   }
+  if (existsSync(rootResolved) && existsSync(targetResolved)) {
+    const realRoot = realpathSync(rootResolved);
+    const realTarget = realpathSync(targetResolved);
+    const realRel = relative(realRoot, realTarget);
+    if (
+      !realRel ||
+      realRel === '.' ||
+      realRel === '..' ||
+      realRel.startsWith('..\\') ||
+      realRel.startsWith('../') ||
+      isAbsolute(realRel)
+    ) {
+      throw new SddCliError(
+        'SPEC_SYMLINK_ESCAPE',
+        `Symlink escapes allowed spec directory: ${targetPath}`,
+        { target: targetPath }
+      );
+    }
+  }
+}
+
+/** 判断增量规格文件是否为 `sdd propose` 自动生成但尚未填写实质需求的初始占位模板 */
+function isUntouchedDeltaSpecTemplate(rawMarkdown: string): boolean {
+  return /<简明需求名称>|<Requirement Name>/.test(rawMarkdown);
 }
 
 /** 剥离 Markdown ATX 标题末尾由空格/Tab 前导的闭合 `#`（保留 `C#` 中的 `#` 不误删！） */
@@ -316,11 +355,11 @@ export function parseRequirementBlocksRange(
 function classifyTopSection(line: string): SpecDeltaOp | 'PURPOSE' | 'OTHER' | null {
   if (!/^##\s+/.test(line)) return null;
   const title = stripClosingHashes(line.replace(/^##\s+/, ''));
-  if (/^(?:Purpose|目标|用途|领域定位)\b/i.test(title)) return 'PURPOSE';
-  if (/^(?:ADDED(?:\s+Requirements)?|新增需求|新增规格)$/i.test(title)) return 'ADDED';
-  if (/^(?:MODIFIED(?:\s+Requirements)?|修改需求|变更需求|修改规格)$/i.test(title)) return 'MODIFIED';
-  if (/^(?:REMOVED(?:\s+Requirements)?|移除需求|删除需求|废弃需求)$/i.test(title)) return 'REMOVED';
-  if (/^(?:RENAMED(?:\s+Requirements)?|重命名需求)$/i.test(title)) return 'RENAMED';
+  if (/^(?:Purpose|目标|用途|领域定位)(?:\s*[(（][^)）]*[)）])?\b/i.test(title)) return 'PURPOSE';
+  if (/^(?:ADDED(?:\s+Requirements)?|新增需求|新增规格)(?:\s*[(（][^)）]*[)）])?$/i.test(title)) return 'ADDED';
+  if (/^(?:MODIFIED(?:\s+Requirements)?|修改需求|变更需求|修改规格)(?:\s*[(（][^)）]*[)）])?$/i.test(title)) return 'MODIFIED';
+  if (/^(?:REMOVED(?:\s+Requirements)?|移除需求|删除需求|废弃需求)(?:\s*[(（][^)）]*[)）])?$/i.test(title)) return 'REMOVED';
+  if (/^(?:RENAMED(?:\s+Requirements)?|重命名需求)(?:\s*[(（][^)）]*[)）])?$/i.test(title)) return 'RENAMED';
   return 'OTHER';
 }
 
@@ -694,7 +733,11 @@ export function syncDeltaSpecsToMain(
 
   for (const { domain, fullPath } of deltaFiles) {
     assertPathWithinRoot(deltaSpecsRoot, fullPath);
-    const delta = parseDeltaSpecContent(domain, readFileSync(fullPath, 'utf8'));
+    const rawDelta = readFileSync(fullPath, 'utf8');
+    if (isUntouchedDeltaSpecTemplate(rawDelta)) {
+      continue;
+    }
+    const delta = parseDeltaSpecContent(domain, rawDelta);
     if (
       delta.added.length === 0 &&
       delta.modified.length === 0 &&
@@ -718,13 +761,9 @@ export function syncDeltaSpecsToMain(
     result.warnings.push(...merged.warnings);
 
     if (merged.nextContent !== existingMain) {
-      mkdirSync(dirname(mainFilePath), { recursive: true });
-      const tmpPath = `${mainFilePath}.${process.pid}.tmp`;
-      writeFileSync(tmpPath, merged.nextContent, 'utf8');
-      renameSync(tmpPath, mainFilePath);
+      writeTextFileAtomic(mainFilePath, merged.nextContent);
       result.specsUpdated = true;
     }
-
     result.domains.push({
       domain,
       targetFile: normalizeRelPath(`.sdd/specs/${domain}/spec.md`),
@@ -844,11 +883,11 @@ export function validateSpecsAndChanges(
     for (const { domain, fullPath } of findSpecFiles(deltaRoot)) {
       const relFile = normalizeRelPath(relative(projectRoot, fullPath));
       const raw = readFileSync(fullPath, 'utf8');
-      if (/<简明需求名称>|<Requirement Name>/.test(raw)) {
+      if (isUntouchedDeltaSpecTemplate(raw)) {
         issues.push({
-          level: 'ERROR',
+          level: strict ? 'ERROR' : 'WARNING',
           path: relFile,
-          message: '增量规格仍包含未替换的初始模板占位符。',
+          message: '增量规格仍为未填写的初始占位模板（纯内部重构无需改外部行为时可删除该文件或跳过）。',
         });
         continue;
       }
@@ -901,6 +940,27 @@ export function validateSpecsAndChanges(
             level: 'ERROR',
             path: relFile,
             message: `需求 "${f}" 同时出现在多个互斥的增量操作章节（ADDED / MODIFIED / REMOVED）中。`,
+          });
+        }
+      }
+      for (const m of modSet) {
+        if (remSet.has(m)) {
+          issues.push({
+            level: 'ERROR',
+            path: relFile,
+            message: `需求 "${m}" 同时出现在互斥的 MODIFIED 与 REMOVED 章节中。`,
+          });
+        }
+      }
+      for (const r of delta.renamed) {
+        const fromF = foldRequirementName(r.from);
+        const toF = foldRequirementName(r.to);
+        if (addedSet.has(fromF) || remSet.has(fromF) || addedSet.has(toF) || remSet.has(toF)) {
+          issues.push({
+            level: 'ERROR',
+            path: relFile,
+            line: r.line,
+            message: `RENAMED ("${r.from}" -> "${r.to}") 与 ADDED/REMOVED 章节存在冲突操作。`,
           });
         }
       }
@@ -1079,15 +1139,25 @@ export function archiveCompletedChange(
     );
   }
 
-  const snapFile = join(srcDir, '.snapshots.json');
+  if (statSync(srcDir).isDirectory()) {
+    try {
+      renameSync(srcDir, destDir);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EXDEV' || code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
+        cpSync(srcDir, destDir, { recursive: true });
+        rmSync(srcDir, { recursive: true, force: true });
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const snapFile = join(destDir, '.snapshots.json');
   if (existsSync(snapFile)) {
     rmSync(snapFile, { force: true });
   }
-
-  if (statSync(srcDir).isDirectory()) {
-    renameSync(srcDir, destDir);
-  }
-
+  writeLocalSessionActiveChange(projectRoot, null);
   const config = readProjectConfig(projectRoot);
   if (config.activeChangeId === validId) {
     config.activeChangeId = null;
@@ -1100,5 +1170,368 @@ export function archiveCompletedChange(
     archiveRelPath: normalizeRelPath(`.sdd/changes/archive/${archivedAs}`),
     specSync,
     warnings,
+  };
+}
+
+/** 并行活跃变更冲突条目（覆盖 writeScope 代码范围碰撞与同领域规格需求碰撞） */
+export interface ParallelChangeConflict {
+  kind: 'write_scope' | 'spec_requirement';
+  changeA: string;
+  changeB: string;
+  detail: string;
+}
+
+/**
+ * 扫描当前工作区所有未归档活跃变更，精准检测并行开发冲突（`CAP-006`）：
+ * 1. 两变更中未跳过任务卡的 `writeScope` 发生双向路径重叠；
+ * 2. 两变更同时修改了同一 `<domain>` 下的同一个需求项（按 `foldRequirementName` 匹配）。
+ */
+export function detectParallelChangeConflicts(
+  projectRoot: string,
+  focusChangeId?: string
+): ParallelChangeConflict[] {
+  const activeSummaries = listWorkspaceChanges(projectRoot, false);
+  if (activeSummaries.length < 2) return [];
+
+  const loaded = activeSummaries
+    .map((s) => {
+      try {
+        const st = readChangeState(projectRoot, s.id);
+        const deltaRoot = join(getChangeDir(projectRoot, s.id), 'specs');
+        const specReqs = new Map<string, string[]>();
+        for (const df of findSpecFiles(deltaRoot)) {
+          const raw = readFileSync(df.fullPath, 'utf8');
+          if (isUntouchedDeltaSpecTemplate(raw)) continue;
+          const parsed = parseDeltaSpecContent(df.domain, raw);
+          const reqNames = [
+            ...parsed.added.map((b) => b.name),
+            ...parsed.modified.map((b) => b.name),
+            ...parsed.removed,
+            ...parsed.renamed.flatMap((r) => [r.from, r.to]),
+          ];
+          specReqs.set(df.domain, reqNames);
+        }
+        const scopes = Array.from(
+          new Set(
+            st.tasks
+              .filter((t) => t.status !== 'skipped')
+              .flatMap((t) => t.writeScope.map(normalizeRelPath))
+              .filter(Boolean)
+          )
+        );
+        return { id: s.id, scopes, specReqs };
+      } catch {
+        return null;
+      }
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  const conflicts: ParallelChangeConflict[] = [];
+
+  for (let i = 0; i < loaded.length; i++) {
+    for (let j = i + 1; j < loaded.length; j++) {
+      const a = loaded[i];
+      const b = loaded[j];
+      if (focusChangeId && a.id !== focusChangeId && b.id !== focusChangeId) continue;
+
+      // 1. writeScope 交集检测
+      const hitScopes: string[] = [];
+      for (const sa of a.scopes) {
+        for (const sb of b.scopes) {
+          if (scopesOverlap(sa, sb)) {
+            hitScopes.push(sa === sb ? sa : `${sa} ∩ ${sb}`);
+          }
+        }
+      }
+      if (hitScopes.length > 0) {
+        conflicts.push({
+          kind: 'write_scope',
+          changeA: a.id,
+          changeB: b.id,
+          detail: `变更 [${a.id}] 与 [${b.id}] 的任务 writeScope 存在重叠 (${Array.from(new Set(hitScopes)).slice(0, 3).join(', ')})`,
+        });
+      }
+
+      // 2. 同领域同需求 Delta Spec 冲突检测
+      for (const [domain, reqsA] of a.specReqs.entries()) {
+        const reqsB = b.specReqs.get(domain);
+        if (!reqsB) continue;
+        const foldedB = new Set(reqsB.map(foldRequirementName));
+        const collidedReqs = reqsA.filter((r) => foldedB.has(foldRequirementName(r)));
+        if (collidedReqs.length > 0) {
+          conflicts.push({
+            kind: 'spec_requirement',
+            changeA: a.id,
+            changeB: b.id,
+            detail: `变更 [${a.id}] 与 [${b.id}] 同时修改了规格领域 "${domain}" 中的相同需求 (${collidedReqs.join(', ')})`,
+          });
+        }
+      }
+    }
+  }
+
+  return conflicts;
+}
+
+/**
+ * 预检式原子批量归档（`sdd archive --bulk` — 落实 `CAP-006` 零半成品脏合并约束）：
+ * 在写入任何主规格文件或移动任何变更目录之前，先在内存中对所有选中变更执行完整预检：
+ * 1. 任务卡全部完成校验；
+ * 2. 归档目标目录碰撞预检；
+ * 3. 多变更同领域同需求规格冲突拦截（`SPEC_CONFLICT_REQUIRES_RESOLUTION`）；
+ * 4. 逐变更主规格合并合法性校验。
+ * 任一检查不通过则立即中止，保证 `.sdd/specs/` 与 `.sdd/changes/` 零半途污染！
+ */
+export function archiveChangesBulk(
+  projectRoot: string,
+  options: {
+    changeIds?: string[];
+    force?: boolean;
+    nowIso?: string;
+  } = {}
+): { archived: ArchiveChangeResult[]; warnings: string[] } {
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const datePrefix = nowIso.slice(0, 10);
+  const activeAll = listWorkspaceChanges(projectRoot, false);
+  const targetIds =
+    options.changeIds && options.changeIds.length > 0
+      ? options.changeIds.map(assertValidChangeId)
+      : activeAll.map((c) => c.id);
+
+  if (targetIds.length === 0) {
+    throw new SddCliError('NO_CHANGES_TO_ARCHIVE', '当前没有可归档的活动变更。', {
+      exitCode: 2,
+      fix: 'sdd list',
+    });
+  }
+
+  const archiveRoot = getArchiveRoot(projectRoot);
+  const plannedArchiveNames = new Set<string>();
+  const touchedReqOwner = new Map<string, string>();
+
+  // === 阶段 1：100% 纯内存无副作用预检 ===
+  for (const id of targetIds) {
+    const st = readChangeState(projectRoot, id);
+    const pending = st.tasks.filter((t) => t.status !== 'done' && t.status !== 'skipped');
+    if (pending.length > 0 && !options.force) {
+      throw new SddCliError(
+        'BULK_ARCHIVE_INCOMPLETE_TASKS',
+        `批量归档预检拦截：变更 [${id}] 尚有未完成任务卡 (${pending.map((t) => t.id).join(', ')})。未执行任何归档。`,
+        { exitCode: 2, target: id, fix: `sdd done --change ${id} --run-verify` }
+      );
+    }
+
+    const archivedAs = /^\d{4}-\d{2}-\d{2}-/.test(id) ? id : `${datePrefix}-${id}`;
+    if (plannedArchiveNames.has(archivedAs) || existsSync(join(archiveRoot, archivedAs))) {
+      throw new SddCliError(
+        'ARCHIVE_TARGET_EXISTS',
+        `批量归档预检拦截：归档目标目录冲突 (.sdd/changes/archive/${archivedAs})。未执行任何归档。`,
+        { exitCode: 2, target: archivedAs }
+      );
+    }
+    plannedArchiveNames.add(archivedAs);
+
+    // 检查规格语义错误与跨变更同需求碰撞
+    const valReport = validateSpecsAndChanges(projectRoot, { target: id, strict: false });
+    if (!valReport.ok) {
+      const firstErr = valReport.items[0]?.issues.find((i) => i.level === 'ERROR')?.message ?? 'invalid delta spec';
+      throw new SddCliError(
+        'BULK_ARCHIVE_INVALID_SPEC',
+        `批量归档预检拦截：变更 [${id}] 增量规格校验失败（${firstErr}）。未执行任何归档。`,
+        { exitCode: 2, target: id, fix: `sdd validate ${id}` }
+      );
+    }
+
+    const deltaFiles = findSpecFiles(join(getChangeDir(projectRoot, id), 'specs'));
+    for (const df of deltaFiles) {
+      const raw = readFileSync(df.fullPath, 'utf8');
+      if (isUntouchedDeltaSpecTemplate(raw)) continue;
+      const parsed = parseDeltaSpecContent(df.domain, raw);
+      const touched = [
+        ...parsed.added.map((b) => b.name),
+        ...parsed.modified.map((b) => b.name),
+        ...parsed.removed,
+        ...parsed.renamed.flatMap((r) => [r.from, r.to]),
+      ];
+      for (const reqName of touched) {
+        const key = `${df.domain}::${foldRequirementName(reqName)}`;
+        const prevChange = touchedReqOwner.get(key);
+        if (prevChange && prevChange !== id) {
+          throw new SddCliError(
+            'SPEC_CONFLICT_REQUIRES_RESOLUTION',
+            `批量归档预检拦截：变更 [${prevChange}] 与 [${id}] 同时修改了领域 "${df.domain}" 的同一需求 "${reqName}"。请先通过 /sdd-update 对齐冲突规格。`,
+            { exitCode: 2, target: `${df.domain}:${reqName}` }
+          );
+        }
+        touchedReqOwner.set(key, id);
+      }
+    }
+  }
+
+  // === 阶段 2：预检全部通过，按序提交归档 ===
+  const archived: ArchiveChangeResult[] = [];
+  const warnings: string[] = [];
+  for (const id of targetIds) {
+    const res = archiveCompletedChange(projectRoot, {
+      changeId: id,
+      force: options.force,
+      nowIso,
+    });
+    archived.push(res);
+    warnings.push(...res.warnings);
+  }
+  return { archived, warnings };
+}
+
+/** 跨仓只读规格索引单仓条目 */
+export interface ResolvedCrossRepoRef {
+  id: string;
+  path: string;
+  resolvedSpecsRoot: string;
+  available: boolean;
+  specs: Array<{ domain: string; summary: string }>;
+  fetchExample: string;
+}
+
+/** 围栏代码块感知提取规格文件首句定位摘要（单行 <=120 字符） */
+function extractSpecOneLineSummary(markdown: string): string {
+  const lines = markdown.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+  const mask = buildCodeFenceMask(lines);
+  let inPurpose = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (mask[i]) continue;
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    if (/^##\s+(?:Purpose|领域定位)/i.test(trimmed)) {
+      inPurpose = true;
+      continue;
+    }
+    if (/^#+/.test(trimmed)) {
+      if (inPurpose) break;
+      continue;
+    }
+    if (inPurpose) {
+      return trimmed.replace(/\s+/g, ' ').slice(0, 120);
+    }
+  }
+  return '';
+}
+
+/**
+ * 解析无状态跨仓只读规格引用（`CAP-005` — 零全局锁、支持 `.sdd/.local/config.json` 本机路径覆盖，总输出受 4KB 预算约束）。
+ */
+export function resolveCrossRepoReferences(
+  projectRoot: string,
+  rawRefs?: CrossRepoReference[]
+): ResolvedCrossRepoRef[] {
+  let localOverrides: Record<string, string> = {};
+  const localCfgPath = join(getSddLocalDir(projectRoot), 'config.json');
+  if (existsSync(localCfgPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(localCfgPath, 'utf8')) as {
+        referencePaths?: Record<string, string>;
+      };
+      if (parsed?.referencePaths && typeof parsed.referencePaths === 'object') {
+        localOverrides = parsed.referencePaths;
+      }
+    } catch {
+      // ignore malformed local override
+    }
+  }
+
+  if (!rawRefs || rawRefs.length === 0) return [];
+
+  const MAX_INDEX_BYTES = 4096;
+  let usedBytes = 0;
+  const results: ResolvedCrossRepoRef[] = [];
+
+  rawRefs.forEach((entry, idx) => {
+    const rawId =
+      typeof entry === 'string'
+        ? entry
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .filter((seg) => seg && seg !== '.sdd' && seg !== 'specs' && seg !== 'openspec')
+            .pop() || `ref-${idx + 1}`
+        : entry.id.trim();
+    const rawPath = localOverrides[rawId] ?? (typeof entry === 'string' ? entry : entry.path);
+    const absCandidate = resolve(projectRoot, rawPath);
+
+    // 智能兼容直接指向 `<repo>/.sdd/specs`、`<repo>/openspec/specs` 或 `<repo>` 根目录
+    let specsRoot = absCandidate;
+    if (existsSync(join(absCandidate, '.sdd', 'specs'))) {
+      specsRoot = join(absCandidate, '.sdd', 'specs');
+    } else if (existsSync(join(absCandidate, 'openspec', 'specs'))) {
+      specsRoot = join(absCandidate, 'openspec', 'specs');
+    }
+
+    const available = existsSync(specsRoot);
+    const specs: Array<{ domain: string; summary: string }> = [];
+
+    if (available && usedBytes < MAX_INDEX_BYTES) {
+      for (const sf of findSpecFiles(specsRoot)) {
+        const summary = extractSpecOneLineSummary(readFileSync(sf.fullPath, 'utf8'));
+        const lineCost = Buffer.byteLength(`${rawId}/${sf.domain}:${summary}`, 'utf8');
+        if (usedBytes + lineCost > MAX_INDEX_BYTES && specs.length > 0) break;
+        specs.push({ domain: sf.domain, summary });
+        usedBytes += lineCost;
+      }
+    }
+
+    results.push({
+      id: rawId,
+      path: rawPath,
+      resolvedSpecsRoot: specsRoot,
+      available,
+      specs,
+      fetchExample: `sdd show <domain> --ref ${rawId}`,
+    });
+  });
+
+  return results;
+}
+
+/**
+ * 按引用别名 `--ref <id>` 读取兄弟仓库（如后端仓或算法仓）中的指定领域活体规格全文。
+ */
+export function readReferencedDomainSpec(
+  projectRoot: string,
+  refId: string,
+  domain: string
+): { refId: string; domain: string; filePath: string; content: string } {
+  const config = readProjectConfig(projectRoot);
+  const refs = resolveCrossRepoReferences(projectRoot, config.references);
+  const targetRef = refs.find((r) => r.id === refId);
+  if (!targetRef) {
+    throw new SddCliError(
+      'UNKNOWN_REFERENCE_ID',
+      `未在 .sdd/config.json 的 references 中找到跨仓引用 "${refId}"。`,
+      { target: refId, fix: 'sdd doctor' }
+    );
+  }
+  if (!targetRef.available) {
+    throw new SddCliError(
+      'REFERENCE_UNAVAILABLE',
+      `跨仓引用 "${refId}" 路径不可达 (${targetRef.resolvedSpecsRoot})。`,
+      { target: targetRef.path, fix: '检查 .sdd/config.json references 路径或在 .sdd/.local/config.json 配置本机覆盖路径' }
+    );
+  }
+
+  const specFile = join(targetRef.resolvedSpecsRoot, domain, 'spec.md');
+  assertPathWithinRoot(targetRef.resolvedSpecsRoot, specFile);
+  if (!existsSync(specFile)) {
+    const availableDomains = targetRef.specs.map((s) => s.domain).join(', ') || '(empty)';
+    throw new SddCliError(
+      'REFERENCED_SPEC_NOT_FOUND',
+      `跨仓引用 "${refId}" 下不存在领域规格 "${domain}"（可用领域：${availableDomains}）。`,
+      { target: `${refId}:${domain}`, fix: `sdd show ${targetRef.specs[0]?.domain ?? 'core'} --ref ${refId}` }
+    );
+  }
+
+  return {
+    refId,
+    domain,
+    filePath: specFile,
+    content: readFileSync(specFile, 'utf8'),
   };
 }

@@ -20,8 +20,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EMBEDDED_STAGE_PROTOCOLS } from '../generated/assets.ts';
 import {
   normalizeRelPath,
+  SddCliError,
   VALID_STAGES,
   type ActionPacket,
   type ArtifactLanguage,
@@ -31,10 +33,22 @@ import {
   type SubStepName,
   type TaskStateItem,
 } from './schema.ts';
+import { getLifecycleHooksForStage, resolveLifecycleHookActions } from './lifecycle.ts';
+import {
+  findRelatedLivingSpecs,
+  formatAutoScopedDeadEnd,
+  recallScopeMatchedDeadEnds,
+} from './memory.ts';
+import {
+  captureTaskBaseline,
+  revertTaskCardDelta,
+  type RevertCardResult,
+} from './sandbox.ts';
 import { scanAndSyncTaskCards } from './frontmatter.ts';
 import { getTaskProgress } from './digest.ts';
 import { computeDesignContextSlice } from './slicer.ts';
 import {
+  detectNonGitModifiedFiles,
   ensureNonGitBaseline,
   lockCompletedTaskSnapshot,
 } from './snapshots.ts';
@@ -43,7 +57,12 @@ import {
   inspectGitModifiedFiles,
   runSoftCheck,
 } from './checker.ts';
-import { listLivingSpecs, renderDeltaSpecTemplate } from './specs.ts';
+import {
+  detectParallelChangeConflicts,
+  listLivingSpecs,
+  renderDeltaSpecTemplate,
+  resolveCrossRepoReferences,
+} from './specs.ts';
 import {
   getArtifactLanguage,
   getChangeDir,
@@ -74,10 +93,16 @@ const STAGE_ORDER: readonly StageName[] = [
 ];
 
 /**
- * 双模解析阶段专家 Skill 相对路径（Rule 6.4）：
- * 优先使用业务项目本地 `.agents/skills/<name>/SKILL.md` 覆盖版，否则回退内置 `skills/<name>/SKILL.md`。
+ * 双模解析阶段专家规程逻辑路径：
+ * 1. 若业务项目存在自定义阶段规程覆盖 `.sdd/protocols/<name>.md`，优先返回该路径；
+ * 2. 若业务项目显式安装了旧版 `.agents/skills/<name>/SKILL.md`，返回兼容路径；
+ * 3. 默认指向内置规程路径 `skills/<name>/SKILL.md`。
  */
 export function resolveSkillRelPath(projectRoot: string, skillName: string): string {
+  const customProtocolRel = `.sdd/protocols/${skillName}.md`;
+  if (existsSync(join(projectRoot, customProtocolRel))) {
+    return customProtocolRel;
+  }
   const consumerPath = `.agents/skills/${skillName}/SKILL.md`;
   if (existsSync(join(projectRoot, consumerPath))) {
     return consumerPath;
@@ -86,7 +111,10 @@ export function resolveSkillRelPath(projectRoot: string, skillName: string): str
 }
 
 /**
- * 读取内置阶段专家规程正文（剥离顶部 YAML Frontmatter），随 CLI 输出按阶段动态下发。
+ * 安全读取内置阶段专家规程正文（解决两大历史缺陷）：
+ * 1. 优先读取项目级独立隔离目录 `.sdd/protocols/<name>.md`（**绝不再从 `.agents/skills/` 读取**，
+ *    彻底杜绝公开工作流技能 `sdd-explore` 覆盖内部两跳探索专家规程的同名冲突 Bug！）；
+ * 2. 默认直接从编译期内嵌内存模块 `EMBEDDED_STAGE_PROTOCOLS` 读取（0ms 零磁盘 IO，彻底解决单文件二进制虚拟盘 `ENOENT`）。
  */
 export function loadBundledSkillProtocols(
   projectRoot: string,
@@ -94,12 +122,22 @@ export function loadBundledSkillProtocols(
 ): string {
   const blocks: string[] = [];
   for (const name of skillNames) {
-    const consumerFile = join(projectRoot, '.agents', 'skills', name, 'SKILL.md');
-    const bundledFile = join(PLUGIN_ROOT, 'skills', name, 'SKILL.md');
-    const targetFile = existsSync(consumerFile) ? consumerFile : bundledFile;
-    if (existsSync(targetFile)) {
-      const raw = readFileSync(targetFile, 'utf8');
-      const body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim();
+    const customProtocolFile = join(projectRoot, '.sdd', 'protocols', `${name}.md`);
+    let body = '';
+    if (existsSync(customProtocolFile)) {
+      const raw = readFileSync(customProtocolFile, 'utf8');
+      body = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '').trim();
+    } else if (EMBEDDED_STAGE_PROTOCOLS[name]) {
+      body = EMBEDDED_STAGE_PROTOCOLS[name];
+    } else {
+      const diskFallback = join(PLUGIN_ROOT, 'skills', name, 'SKILL.md');
+      if (existsSync(diskFallback)) {
+        body = readFileSync(diskFallback, 'utf8')
+          .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '')
+          .trim();
+      }
+    }
+    if (body) {
       blocks.push(`<!-- INTERNAL-STAGE-PROTOCOL: ${name} -->\n${body}`);
     }
   }
@@ -174,6 +212,34 @@ export function computeActionPacket(
 
   switch (state.stage) {
     case 'explore_clarify': {
+      const isFluidProposalDraft =
+        state.approvalStatus !== 'waiting_human_approval' &&
+        existsSync(join(changeDir, '03-tasks.md')) &&
+        (state.track === 'fast' || existsSync(join(changeDir, '02-design.md')));
+      if (isFluidProposalDraft) {
+        const includeUi = shouldIncludeUiDesignSkill(changeDir, state);
+        activeSkillNames = [
+          'sdd-explore',
+          'sdd-clarify',
+          ...(state.track === 'fast'
+            ? []
+            : includeUi
+              ? ['sdd-design-arch', 'sdd-design-ui']
+              : ['sdd-design-arch']),
+          'sdd-task-decompose',
+        ];
+        requiredContextFiles = [
+          projectContextRel,
+          digestRel,
+          `${changePrefix}/01-explore-and-req.md`,
+          ...(state.track === 'fast' ? [] : [`${changePrefix}/02-design.md`]),
+          `${changePrefix}/03-tasks.md`,
+        ];
+        instruction =
+          `当前处于一键提案规划模式 [${state.changeId}]：请一气呵成编写 01-explore-and-req.md、specs/<domain>/spec.md${state.track === 'fast' ? '' : '、02-design.md'}、03-tasks.md 与 tasks/T*.md（严禁写业务代码），完成后运行 \`sdd propose --finish\` 进入唯一一次蓝图审核门！`;
+        break;
+      }
+
       activeSkillNames = ['sdd-explore', 'sdd-clarify'];
       requiredContextFiles = [
         projectContextRel,
@@ -306,8 +372,12 @@ export function computeActionPacket(
         `${changePrefix}/04-verify-report.md`,
         `${changePrefix}/05-summary.md`,
       ];
-      instruction =
-        '请遵循下方内联的归档规程，汇总成果写入 `05-summary.md`，将跨变更通用的决策与避坑经验沉淀至 `.sdd/project-context.md`，最后运行 `sdd advance` 完成归档。';
+      const hasFuturePhases = state.tasks.some(
+        (task) => task.phase > state.activePhase && isPendingInPhase(task, task.phase)
+      );
+      instruction = hasFuturePhases
+        ? '请遵循下方内联的归档规程，汇总本期成果写入 `05-summary.md`，完成后运行 `sdd advance` 收口当前分期。'
+        : '请遵循下方内联的归档规程，汇总成果写入 `05-summary.md`，提炼跨变更通用经验，最后运行 `sdd archive` 自动合并活体规格并迁入 `changes/archive/`（兼容 `sdd advance`）。';
       break;
     }
 
@@ -333,16 +403,57 @@ export function computeActionPacket(
       ? undefined
       : loadBundledSkillProtocols(projectRoot, activeSkillNames) || undefined;
 
-  // 读取项目级自定义阶段规则（对标 OpenSpec config.rules 注入）及已有活体规格列表
+  // 读取项目级自定义规则、活体规格关联提示、跨归档作用域死路预警、跨仓引用索引与生命周期钩子
   const livingSpecsList = listLivingSpecs(projectRoot).map((s) => s.file);
+  const activeScopes = activeTaskItem ? activeTaskItem.writeScope : [];
+  const activeScopeWarnings =
+    activeScopes.length > 0
+      ? recallScopeMatchedDeadEnds(projectRoot, state.changeId, activeScopes)
+      : [];
+  const relatedSpecs = findRelatedLivingSpecs(projectRoot, livingSpecsList, {
+    title: state.title,
+    scopes: activeScopes,
+  });
+
   let projectRulesBlock = '';
+  let referencedRepos: ActionPacket['referencedRepos'];
+  let lifecycleActions: ActionPacket['lifecycleActions'];
   if (existsSync(getConfigPath(projectRoot)) && state.stage !== 'archived') {
     const cfg = readProjectConfig(projectRoot);
     const stageRules = cfg.rules?.[state.stage];
     if (Array.isArray(stageRules) && stageRules.length > 0) {
       projectRulesBlock = `\n\n<project-rules stage="${state.stage}">\n${stageRules.map((r) => `- ${r}`).join('\n')}\n</project-rules>`;
     }
+    const refs = resolveCrossRepoReferences(projectRoot, cfg.references);
+    if (refs.length > 0) {
+      referencedRepos = refs.map((r) => ({
+        id: r.id,
+        path: r.path,
+        available: r.available,
+        specs: r.specs,
+        fetchExample: r.fetchExample,
+      }));
+    }
+    const lc = resolveLifecycleHookActions(
+      cfg.lifecycle,
+      getLifecycleHooksForStage(state.stage)
+    );
+    if (lc.actions.length > 0) {
+      lifecycleActions = lc.actions;
+    }
+    if (lc.errors.length > 0) {
+      projectRulesBlock += `\n\n<lifecycle-config-errors>\n${lc.errors.map((e) => `- [ERROR] ${e}`).join('\n')}\n</lifecycle-config-errors>`;
+    }
   }
+
+  const conflictWarnings =
+    state.stage !== 'archived'
+      ? detectParallelChangeConflicts(projectRoot, state.changeId).map((c) => c.detail)
+      : [];
+  const deadEndCallout =
+    activeScopeWarnings.length > 0
+      ? `\n\n<active-scope-warnings>\n⚠️ 历史/当前作用域死路预警（严禁重走以下死路）：\n${activeScopeWarnings.map((w) => `- ${w}`).join('\n')}\n</active-scope-warnings>`
+      : '';
 
   const artifactGuidance =
     artifactLanguage === 'zh-CN'
@@ -370,10 +481,15 @@ export function computeActionPacket(
       : null,
     activeSkillPaths,
     activeSkillProtocol: protocol
-      ? `${artifactGuidance}${projectRulesBlock}\n\n${protocol}`
+      ? `${artifactGuidance}${projectRulesBlock}${deadEndCallout}\n\n${protocol}`
       : undefined,
     requiredContextFiles,
     ...(livingSpecsList.length > 0 ? { livingSpecs: livingSpecsList } : {}),
+    ...(relatedSpecs.length > 0 ? { relatedSpecs } : {}),
+    ...(activeScopeWarnings.length > 0 ? { activeScopeWarnings } : {}),
+    ...(referencedRepos && referencedRepos.length > 0 ? { referencedRepos } : {}),
+    ...(conflictWarnings.length > 0 ? { conflictWarnings } : {}),
+    ...(lifecycleActions && lifecycleActions.length > 0 ? { lifecycleActions } : {}),
     ...(contextSelectors ? { contextSelectors } : {}),
     ...(designSlice ? { designSlice } : {}),
     instruction,
@@ -731,6 +847,8 @@ export function advanceWorkflow(
         const blocking = verifyCheck.report.issues.filter(
           (i) =>
             i.code === 'VERIFY_CMD_FAILED' ||
+            i.code === 'TAUTOLOGICAL_ASSERTION' ||
+            i.code === 'TRIVIAL_VERIFY_CMD' ||
             (i.code === 'FAKE_OR_SKIPPED_TEST' && i.level === 'error')
         );
         if (blocking.length > 0 && !options.force) {
@@ -738,7 +856,11 @@ export function advanceWorkflow(
             `任务卡 [${activeTask.id}] 测试验证未通过，禁止进入 review：\n${blocking.map((b) => `- [${b.code}] ${b.message}`).join('\n')}`
           );
         }
+        const refreshed = readChangeState(projectRoot, state.changeId).tasks.find(
+          (t) => t.id === activeTask.id
+        );
         activeTask.verifiedAt = nowIso;
+        if (refreshed?.verifyReceipt) activeTask.verifyReceipt = refreshed.verifyReceipt;
       }
       if (options.force && options.reason) {
         forceNote = {
@@ -759,9 +881,10 @@ export function advanceWorkflow(
           i.code === 'OUT_OF_SCOPE_EDIT' ||
           i.code === 'INVALID_FRONTMATTER' ||
           i.code === 'VERIFY_CMD_FAILED' ||
+          i.code === 'TAUTOLOGICAL_ASSERTION' ||
+          i.code === 'TRIVIAL_VERIFY_CMD' ||
           (i.code === 'FAKE_OR_SKIPPED_TEST' && i.level === 'error')
       );
-
       if (blockingReviewIssues.length > 0 && !options.force) {
         return attention(
           `任务卡 [${activeTask.id}] 审查门禁拦截（存在越界或测试红线问题）：\n${blockingReviewIssues.map((b) => `- [${b.code}] ${b.message}`).join('\n')}\n请先处理上述问题，或使用 \`sdd advance --force --reason "..."\` 显式留痕放行。`
@@ -786,6 +909,14 @@ export function advanceWorkflow(
 
       activeTask.subSteps.review = 'done';
       activeTask.status = 'done';
+      const tasksIdxPath = join(changeDir, '03-tasks.md');
+      if (existsSync(tasksIdxPath)) {
+        const idxRaw = readFileSync(tasksIdxPath, 'utf8');
+        const idEsc = activeTask.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const boxRe = new RegExp(`^(\\s*-\\s*)\\[ \\]([^\\n]*\\b${idEsc}\\b)`, 'gm');
+        const idxUpdated = idxRaw.replace(boxRe, '$1[x]$2');
+        if (idxUpdated !== idxRaw) writeFileSync(tasksIdxPath, idxUpdated, 'utf8');
+      }
       const nextTask =
         state.tasks.find((t) => isPendingInPhase(t, state.activePhase)) ?? null;
 
@@ -793,6 +924,12 @@ export function advanceWorkflow(
         nextTask.status = 'doing';
         nextTask.subSteps.code = 'doing';
         state.activeTaskId = nextTask.id;
+        const curDirty = gitState.available
+          ? gitState.files
+          : detectNonGitModifiedFiles(projectRoot, state.changeId).files;
+        captureTaskBaseline(projectRoot, state.changeId, nextTask, curDirty, gitState.available, {
+          overwrite: true,
+        });
         stepMsg = `任务卡 [${activeTask.id}] 全部完成并锁定文件快照！已自动激活下一张任务卡 [${nextTask.id}: ${nextTask.title}]。`;
       } else {
         state.stages.implement.status = 'done';
@@ -919,6 +1056,10 @@ function activateTasksForImplement(
       firstPending.subSteps.code = 'doing';
     }
     state.activeTaskId = firstPending.id;
+    const curDirty = gitState.available
+      ? gitState.files
+      : detectNonGitModifiedFiles(projectRoot, state.changeId).files;
+    captureTaskBaseline(projectRoot, state.changeId, firstPending, curDirty, gitState.available);
   }
 }
 
@@ -954,12 +1095,18 @@ export function proposeWorkflow(
     const language = getArtifactLanguage(projectRoot);
     const changeDir = getChangeDir(projectRoot, state.changeId);
 
-    ensureStageArtifactExists(changeDir, state.title, 'design', language);
+    if (state.track !== 'fast') {
+      ensureStageArtifactExists(changeDir, state.title, 'design', language);
+    }
     ensureStageArtifactExists(changeDir, state.title, 'decompose', language);
 
-    const domain = (options.specDomain?.trim() || state.changeId)
-      .replace(/[^a-zA-Z0-9/_-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'core';
+    const domain =
+      (options.specDomain?.trim() || state.changeId)
+        .replace(/[^a-zA-Z0-9/_-]+/g, '-')
+        .split('/')
+        .map((seg) => seg.replace(/^-+|-+$/g, ''))
+        .filter(Boolean)
+        .join('/') || 'core';
     const deltaSpecPath = join(changeDir, 'specs', domain, 'spec.md');
     if (!existsSync(deltaSpecPath)) {
       mkdirSync(dirname(deltaSpecPath), { recursive: true });
@@ -967,9 +1114,6 @@ export function proposeWorkflow(
     }
 
     const packet = computeActionPacket(projectRoot, state);
-    packet.instruction =
-      `已为变更 [${state.changeId}] 准备好完整提案骨架（01-explore-and-req.md、specs/${domain}/spec.md、02-design.md、03-tasks.md 与 tasks/）。请一气呵成编写上述规划文档与原子任务卡（严禁写业务代码），完成后运行 \`sdd propose --finish\` 进入唯一一次蓝图审核门！`;
-
     return {
       ok: true,
       exitCode: 0,
@@ -1000,7 +1144,18 @@ export function proposeWorkflow(
     };
   }
 
-  const synced = scanAndSyncTaskCards(changeDir, state.tasks);
+  let synced = scanAndSyncTaskCards(changeDir, state.tasks);
+  if (synced.tasks.length === 0 && synced.errors.length === 0 && state.track === 'fast') {
+    const fastCardPath = join(changeDir, 'tasks', 'T01-fast-track.md');
+    if (!existsSync(fastCardPath)) {
+      writeFileSync(
+        fastCardPath,
+        renderTaskCardTemplate('T01', state.title, ['src/', 'tests/'], 'npm test', getArtifactLanguage(projectRoot)),
+        'utf8'
+      );
+    }
+    synced = scanAndSyncTaskCards(changeDir, state.tasks);
+  }
   if (synced.errors.length > 0) {
     const errMsg = synced.errors.map((e) => `${e.file}: ${e.message}`).join('; ');
     return {
@@ -1163,6 +1318,8 @@ export function completeTaskCardOneStep(
       i.code === 'OUT_OF_SCOPE_EDIT' ||
       i.code === 'INVALID_FRONTMATTER' ||
       i.code === 'VERIFY_CMD_FAILED' ||
+      i.code === 'TAUTOLOGICAL_ASSERTION' ||
+      i.code === 'TRIVIAL_VERIFY_CMD' ||
       (i.code === 'FAKE_OR_SKIPPED_TEST' && i.level === 'error')
   );
 
@@ -1173,7 +1330,13 @@ export function completeTaskCardOneStep(
   }
 
   if (options.runVerify) {
+    const refreshed = readChangeState(projectRoot, state.changeId).tasks.find(
+      (t) => t.id === targetTask.id
+    );
     targetTask.verifiedAt = nowIso;
+    if (refreshed?.verifyReceipt) {
+      targetTask.verifyReceipt = refreshed.verifyReceipt;
+    }
   }
   targetTask.subSteps.review = 'done';
   targetTask.status = 'done';
@@ -1205,6 +1368,12 @@ export function completeTaskCardOneStep(
     nextTask.status = 'doing';
     nextTask.subSteps.code = 'doing';
     state.activeTaskId = nextTask.id;
+    const curDirty = gitState.available
+      ? gitState.files
+      : detectNonGitModifiedFiles(projectRoot, state.changeId).files;
+    captureTaskBaseline(projectRoot, state.changeId, nextTask, curDirty, gitState.available, {
+      overwrite: true,
+    });
     doneMsg = `✓ 任务卡 [${targetTask.id}] 已一键通过验证并锁定快照！自动进入下一张卡 [${nextTask.id}: ${nextTask.title}]。`;
   } else {
     state.stages.implement.status = 'done';
@@ -1231,6 +1400,99 @@ export function completeTaskCardOneStep(
     approvalStatus: state.approvalStatus,
     activeTaskId: state.activeTaskId,
     message: doneMsg,
+    packet,
+  };
+}
+
+/**
+ * 执行单卡无损手术回滚（`sdd revert-card [--note "..."]`）：
+ * 1. 基于 `sandbox.ts` 将当前激活任务卡开工以来的净增量改动字节级无损还原（严保卡前用户脏文件与前序已完成卡代码）；
+ * 2. 重置当前任务卡子步回 `code: doing` 并重新捕获干净基线；
+ * 3. 自动将本次探索失败原因带文件作用域标签追加写入 `context-digest.md` 第 2 节（Dead-ends），防止压缩后重走死路！
+ */
+export function revertCardWorkflow(
+  projectRoot: string,
+  options: {
+    changeId?: string;
+    deadEndNote?: string;
+    explicitScope?: string;
+    nowIso?: string;
+  } = {}
+): {
+  ok: true;
+  changeId: string;
+  revert: RevertCardResult;
+  recordedDeadEnd: string;
+  packet: ActionPacket;
+} {
+  const state = readChangeState(projectRoot, options.changeId);
+  const nowIso = options.nowIso ?? new Date().toISOString();
+
+  if (state.stage !== 'implement') {
+    throw new SddCliError(
+      'REVERT_NOT_IN_IMPLEMENT',
+      `当前处于阶段 [${state.stage}]，仅在 implement 阶段支持执行单卡回滚 (sdd revert-card)。`,
+      { exitCode: 2, target: state.stage }
+    );
+  }
+
+  const activeTask =
+    state.tasks.find((t) => t.id === state.activeTaskId && isPendingInPhase(t, state.activePhase)) ??
+    state.tasks.find((t) => isPendingInPhase(t, state.activePhase)) ??
+    null;
+
+  if (!activeTask) {
+    throw new SddCliError(
+      'NO_ACTIVE_TASK_TO_REVERT',
+      `当前变更 [${state.changeId}] 没有待执行的活动任务卡可供回滚。`,
+      { exitCode: 2 }
+    );
+  }
+
+  const gitState = inspectGitModifiedFiles(projectRoot);
+  const currentDirty = gitState.available
+    ? gitState.files
+    : detectNonGitModifiedFiles(projectRoot, state.changeId).files;
+
+  const rawReason =
+    options.deadEndNote?.trim() ||
+    '探索方案未达预期，执行单卡回滚重置（请补充具体踩坑原因）';
+  const recordedDeadEnd = formatAutoScopedDeadEnd(
+    rawReason,
+    state,
+    currentDirty,
+    options.explicitScope
+  );
+
+  const revert = revertTaskCardDelta(
+    projectRoot,
+    state.changeId,
+    activeTask,
+    currentDirty,
+    gitState.available
+  );
+
+  activeTask.status = 'doing';
+  activeTask.subSteps = { code: 'doing', test: 'todo', review: 'todo' };
+  delete activeTask.verifiedAt;
+  delete activeTask.verifyReceipt;
+
+  const afterGit = inspectGitModifiedFiles(projectRoot);
+  const afterDirty = afterGit.available
+    ? afterGit.files
+    : detectNonGitModifiedFiles(projectRoot, state.changeId).files;
+  captureTaskBaseline(projectRoot, state.changeId, activeTask, afterDirty, afterGit.available, {
+    overwrite: true,
+  });
+
+  writeChangeState(projectRoot, state, { deadEnd: recordedDeadEnd }, nowIso);
+  const packet = computeActionPacket(projectRoot, state);
+
+  return {
+    ok: true,
+    changeId: state.changeId,
+    revert,
+    recordedDeadEnd,
     packet,
   };
 }

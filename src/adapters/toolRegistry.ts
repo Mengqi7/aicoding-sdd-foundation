@@ -13,7 +13,7 @@
  *    - Continue 需要 `prompts/sdd-<id>.prompt`；
  *    - Cursor / OMP / Trae / Roo / OpenCode / Qwen 使用 `commands/sdd-<id>.md`（输入 `/sdd-propose`）；
  *    - Cline / Devin Desktop 使用 `workflows/sdd-<id>.md`；
- *    - Codex CLI 不支持命令文件，仅读取 `.agents/skills/sdd-*/SKILL.md`，且以 `$sdd-propose` 语法调用！
+ *    - Codex CLI 不支持命令文件，仅读取 `.agents/skills/sdd-<name>/SKILL.md`，且以 `$sdd-propose` 语法调用！
  * 3. 本模块将这些差异彻底标准化：既支持 `sdd init` 自动探测仓库已存在的工具目录，又能在初始化后直接打印出
  *    当前工具专属的复制即用指令提示。
  */
@@ -347,27 +347,28 @@ export function renderToolCommandFile(
   description: string,
   body: string
 ): { fileName: string; content: string } | null {
+  const yamlDesc = JSON.stringify(description);
   switch (tool.commandFormat) {
     case 'markdown-namespaced':
       return {
         fileName: `${actionId}.md`,
-        content: `---\ndescription: ${description}\n---\n\n${body}\n`,
+        content: `---\ndescription: ${yamlDesc}\n---\n\n${body}\n`,
       };
     case 'markdown-flat':
     case 'workflow-flat':
       return {
         fileName: `sdd-${actionId}.md`,
-        content: `---\ndescription: ${description}\n---\n\n${body}\n`,
+        content: `---\ndescription: ${yamlDesc}\n---\n\n${body}\n`,
       };
     case 'copilot-prompt':
       return {
         fileName: `sdd-${actionId}.prompt.md`,
-        content: `---\nmode: agent\ndescription: ${description}\n---\n\n${body}\n`,
+        content: `---\nmode: agent\ndescription: ${yamlDesc}\n---\n\n${body}\n`,
       };
     case 'continue-prompt':
       return {
         fileName: `sdd-${actionId}.prompt`,
-        content: `name: sdd-${actionId}\ndescription: ${description}\n---\n${body}\n`,
+        content: `name: sdd-${actionId}\ndescription: ${yamlDesc}\n---\n${body}\n`,
       };
     case 'gemini-toml': {
       const escapedDesc = JSON.stringify(description);

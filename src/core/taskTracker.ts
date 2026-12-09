@@ -176,28 +176,44 @@ export function parseTrackedTasksFromMarkdown(
 }
 
 /**
- * 双向同步 `03-tasks.md` 复选框与 `state.tasks`：
- * - 若 `state.tasks` 中某张卡已是 `done`，确保 `03-tasks.md` 对应复选框为 `[x]`；
- * - 若人类开发者在 `03-tasks.md` 手动将某张卡改为了 `[x]`，同步将其状态标记为 `done`（除非当前存在硬错误）。
+ * 对齐 `03-tasks.md` 复选框与 `state.tasks`（安全加固版 — 堵住 `CAP-000` 手改 `[x]` 绕过验证漏洞）：
+ * - 若 `state.tasks` 中某张卡已通过 `sdd done` / `sdd advance` 完成验证并置为 `done`，自动将 `03-tasks.md` 对应复选框补勾为 `[x]`；
+ * - 若 `03-tasks.md` 中某行被手工改成了 `[x]`，但该任务卡尚未通过验证锁卡（`task.status !== 'done'`），
+ *   **绝不静默将其标为 `done`**（否则将绕过 `verifyCmd`、反假测扫描与文件 `sha256` 快照锁定），而是返回 `unverifiedTickedTaskIds` 供 `sdd check` 发出明确提醒！
  */
 export function syncTasksMarkdownAndState(
   tasksMarkdownPath: string,
   tasksRelPath: string,
   tasks: TaskStateItem[]
-): { changedState: boolean; trackedItems: TrackedCheckboxItem[] } {
+): {
+  changedState: boolean;
+  trackedItems: TrackedCheckboxItem[];
+  unverifiedTickedTaskIds: string[];
+  issues: TaskTrackingIssue[];
+} {
   if (!existsSync(tasksMarkdownPath)) {
-    return { changedState: false, trackedItems: [] };
+    return {
+      changedState: false,
+      trackedItems: [],
+      unverifiedTickedTaskIds: [],
+      issues: [],
+    };
   }
 
   const raw = readFileSync(tasksMarkdownPath, 'utf8');
   const parsed = parseTrackedTasksFromMarkdown(raw, tasksRelPath);
   if (parsed.items.length === 0) {
-    return { changedState: false, trackedItems: [] };
+    return {
+      changedState: false,
+      trackedItems: [],
+      unverifiedTickedTaskIds: [],
+      issues: parsed.issues,
+    };
   }
 
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
   let mdMutated = false;
-  let changedState = false;
+  const unverifiedTickedTaskIds: string[] = [];
 
   for (const item of parsed.items) {
     if (!item.cardId) continue;
@@ -205,18 +221,14 @@ export function syncTasksMarkdownAndState(
     if (!task) continue;
 
     if (task.status === 'done' && !item.done) {
-      // 状态已完成 -> 自动勾选 Markdown 对应行
       const idx = item.line - 1;
       if (idx >= 0 && idx < lines.length) {
         lines[idx] = lines[idx].replace(/^(\s*[-*]\s*)\[[^\]]*\]/, '$1[x]');
         item.done = true;
         mdMutated = true;
       }
-    } else if (item.done && task.status !== 'done') {
-      // 人类在 Markdown 手动勾选了 [x] -> 同步状态机为 done
-      task.status = 'done';
-      task.subSteps = { code: 'done', test: 'done', review: 'done' };
-      changedState = true;
+    } else if (item.done && task.status !== 'done' && task.status !== 'skipped') {
+      unverifiedTickedTaskIds.push(task.id);
     }
   }
 
@@ -224,5 +236,10 @@ export function syncTasksMarkdownAndState(
     writeFileSync(tasksMarkdownPath, lines.join('\n'), 'utf8');
   }
 
-  return { changedState, trackedItems: parsed.items };
+  return {
+    changedState: false,
+    trackedItems: parsed.items,
+    unverifiedTickedTaskIds: Array.from(new Set(unverifiedTickedTaskIds)),
+    issues: parsed.issues,
+  };
 }

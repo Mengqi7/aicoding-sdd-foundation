@@ -14,39 +14,40 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   assertValidChangeId,
   createDefaultProjectConfig,
   createInitialChangeState,
   isValidChangeState,
+  SddCliError,
   slugifyChangeId,
   type ArtifactLanguage,
   type ChangeState,
+  type DeliveryMode,
   type HostType,
+  type ProfileType,
   type SddProjectConfig,
   type TrackType,
 } from './schema.ts';
+import { writeTextFileAtomic } from './fileView.ts';
+import {
+  ensureSddGitignore,
+  resolveActiveChangeId as resolveSessionActiveChangeId,
+  writeLocalSessionActiveChange,
+} from './rootResolver.ts';
 import { updateDigestContent, type NoteAppendInput } from './digest.ts';
 import {
   installHostAdapters,
   SDD_MARKER_END,
   SDD_MARKER_START,
+  type HostAdaptOptions,
   type HostAdaptResult,
 } from '../adapters/hostAdapter.ts';
 
 export { SDD_MARKER_START, SDD_MARKER_END };
-
-/** 原子写入文本文件：先写入同目录 `.tmp` 临时文件再原子重命名覆盖目标文件 */
-function writeTextFileAtomic(targetPath: string, content: string): void {
-  mkdirSync(dirname(targetPath), { recursive: true });
-  const tmpPath = `${targetPath}.${process.pid}.tmp`;
-  writeFileSync(tmpPath, content, 'utf8');
-  renameSync(tmpPath, targetPath);
-}
 
 export function getSddRoot(projectRoot: string): string {
   return join(projectRoot, '.sdd');
@@ -391,34 +392,27 @@ export function initWorkspace(
     hosts?: HostType[];
     tools?: string;
     artifactLanguage?: ArtifactLanguage;
+    profile?: ProfileType;
+    delivery?: DeliveryMode;
+    scope?: 'project' | 'global';
+    dryRun?: boolean;
+    force?: boolean;
+    uninstall?: boolean;
   } = {}
 ): { config: SddProjectConfig; createdNew: boolean; hostAdapt: HostAdaptResult } {
-  const sddRoot = getSddRoot(projectRoot);
-  const changesDir = join(sddRoot, 'changes');
-  const specsDir = join(sddRoot, 'specs');
-  mkdirSync(changesDir, { recursive: true });
-  mkdirSync(specsDir, { recursive: true });
-
-  // 确保本地快照边车与临时文件不被意外提交进业务项目 Git 仓库
-  const sddGitignorePath = join(sddRoot, '.gitignore');
-  if (!existsSync(sddGitignorePath)) {
-    writeFileSync(
-      sddGitignorePath,
-      '# SDD local ephemeral snapshots & atomic write temp files\nchanges/*/.snapshots.json\n*.tmp\n',
-      'utf8'
-    );
-  }
-
   const configPath = getConfigPath(projectRoot);
   const projectName = options.projectName?.trim() || basename(projectRoot) || 'project';
   let config: SddProjectConfig;
+  const hadConfig = existsSync(configPath);
   let createdNew = false;
 
-  if (existsSync(configPath)) {
+  if (hadConfig) {
     config = readProjectConfig(projectRoot);
     if (options.defaultTrack) config.defaultTrack = options.defaultTrack;
     if (options.hosts && options.hosts.length > 0) config.hosts = options.hosts;
     if (options.artifactLanguage) config.artifactLanguage = options.artifactLanguage;
+    if (options.profile) config.profile = options.profile;
+    if (options.delivery) config.delivery = options.delivery;
   } else {
     config = createDefaultProjectConfig(
       projectName,
@@ -426,26 +420,68 @@ export function initWorkspace(
       options.hosts ?? []
     );
     config.artifactLanguage = options.artifactLanguage ?? 'zh-CN';
-    createdNew = true;
+    if (options.profile) config.profile = options.profile;
+    if (options.delivery) config.delivery = options.delivery;
+    createdNew = !options.dryRun && !options.uninstall;
   }
+
+  if (!options.dryRun && !options.uninstall) {
+    const sddRoot = getSddRoot(projectRoot);
+    mkdirSync(join(sddRoot, 'changes'), { recursive: true });
+    mkdirSync(join(sddRoot, 'specs'), { recursive: true });
+    ensureSddGitignore(projectRoot);
+    const sddGitignorePath = join(sddRoot, '.gitignore');
+    const curIgnore = existsSync(sddGitignorePath) ? readFileSync(sddGitignorePath, 'utf8') : '';
+    if (!curIgnore.includes('.snapshots.json')) {
+      writeTextFileAtomic(
+        sddGitignorePath,
+        `${curIgnore.trimEnd()}\nchanges/*/.snapshots.json\n*.tmp\n`
+      );
+    }
+  }
+
+  const adaptOpts: HostAdaptOptions = {
+    profile: options.profile ?? config.profile ?? 'core',
+    delivery: options.delivery ?? config.delivery ?? 'both',
+    scope: options.scope,
+    dryRun: options.dryRun,
+    force: options.force,
+    uninstall: options.uninstall,
+  };
+
+  const effectiveHosts =
+    options.hosts && options.hosts.length > 0 ? options.hosts : config.hosts;
+  const effectiveTools =
+    options.tools !== undefined
+      ? options.tools
+      : options.uninstall && config.aiTools && config.aiTools.length > 0
+        ? config.aiTools.join(',')
+        : undefined;
 
   const hostAdapt = installHostAdapters(
     projectRoot,
-    options.hosts ?? [],
-    options.tools
+    effectiveHosts ?? [],
+    effectiveTools,
+    adaptOpts
   );
-  if (hostAdapt.configuredTools.length > 0 || options.tools === 'none') {
-    config.aiTools = hostAdapt.configuredTools;
-  }
-  writeProjectConfig(projectRoot, config);
 
-  const projectContextPath = getProjectContextPath(projectRoot);
-  if (!existsSync(projectContextPath)) {
-    writeFileSync(
-      projectContextPath,
-      renderDefaultProjectContext(config.projectName, config.artifactLanguage),
-      'utf8'
-    );
+  if (!options.dryRun && options.uninstall && hadConfig) {
+    config.aiTools = [];
+    config.hosts = [];
+    writeProjectConfig(projectRoot, config);
+  } else if (!options.dryRun && !options.uninstall) {
+    if (hostAdapt.configuredTools.length > 0 || options.tools === 'none') {
+      config.aiTools = hostAdapt.configuredTools;
+    }
+    writeProjectConfig(projectRoot, config);
+
+    const projectContextPath = getProjectContextPath(projectRoot);
+    if (!existsSync(projectContextPath)) {
+      writeTextFileAtomic(
+        projectContextPath,
+        renderDefaultProjectContext(config.projectName, config.artifactLanguage)
+      );
+    }
   }
 
   return { config, createdNew, hostAdapt };
@@ -454,7 +490,10 @@ export function initWorkspace(
 export function readProjectConfig(projectRoot: string): SddProjectConfig {
   const configPath = getConfigPath(projectRoot);
   if (!existsSync(configPath)) {
-    throw new Error('SDD_NOT_INITIALIZED: Run "sdd init" first.');
+    throw new SddCliError('SDD_NOT_INITIALIZED', 'Run "sdd init" first.', {
+      target: '.sdd/config.json',
+      fix: 'sdd init',
+    });
   }
   return JSON.parse(readFileSync(configPath, 'utf8')) as SddProjectConfig;
 }
@@ -467,21 +506,20 @@ export function getArtifactLanguage(projectRoot: string): ArtifactLanguage {
   return readProjectConfig(projectRoot).artifactLanguage === 'zh-CN' ? 'zh-CN' : 'en';
 }
 
-/** 解析当前活动变更 ID，并对结果做安全字符集校验 */
+/**
+ * 解析当前活动变更 ID：优先从按分支隔离的 `.sdd/.local/session.json` / `SDD_CHANGE` / Git 分支名推导，
+ * 并无缝兼容旧版 `config.activeChangeId`。
+ */
 export function resolveActiveChangeId(
   projectRoot: string,
   explicitChangeId?: string
 ): string {
-  if (explicitChangeId?.trim()) {
-    return assertValidChangeId(explicitChangeId);
-  }
   const config = readProjectConfig(projectRoot);
-  if (!config.activeChangeId) {
-    throw new Error('NO_ACTIVE_CHANGE: Run "sdd start <title>" to start a change.');
-  }
-  return assertValidChangeId(config.activeChangeId);
+  return resolveSessionActiveChangeId(projectRoot, {
+    explicitChangeId: explicitChangeId?.trim() || undefined,
+    configActiveChangeId: config.activeChangeId,
+  });
 }
-
 /**
  * 开启一个新需求变更，或通过 `--switch` 切换当前活动变更指针。
  */
@@ -503,14 +541,15 @@ export function startOrSwitchChange(
   if (options.switchTo?.trim()) {
     const targetId = assertValidChangeId(options.switchTo);
     const state = readChangeState(projectRoot, targetId);
-    config.activeChangeId = targetId;
-    writeProjectConfig(projectRoot, config);
+    writeLocalSessionActiveChange(projectRoot, targetId);
     return state;
   }
 
   const title = options.title?.trim();
   if (!title && !options.changeId?.trim()) {
-    throw new Error('MISSING_TITLE: Please provide a change title or --id.');
+    throw new SddCliError('MISSING_TITLE', 'Please provide a change title or --id.', {
+      fix: 'sdd propose "feat-title" --id feat-title',
+    });
   }
 
   const changeId = options.changeId?.trim()
@@ -521,8 +560,7 @@ export function startOrSwitchChange(
   const statePath = getStatePath(projectRoot, changeId);
 
   if (existsSync(statePath)) {
-    config.activeChangeId = changeId;
-    writeProjectConfig(projectRoot, config);
+    writeLocalSessionActiveChange(projectRoot, changeId);
     return readChangeState(projectRoot, changeId);
   }
 
@@ -531,17 +569,14 @@ export function startOrSwitchChange(
 
   const stage1Path = join(changeDir, '01-explore-and-req.md');
   if (!existsSync(stage1Path)) {
-    writeFileSync(
+    writeTextFileAtomic(
       stage1Path,
-      renderExploreAndReqTemplate(state.title, track, config.artifactLanguage),
-      'utf8'
+      renderExploreAndReqTemplate(state.title, track, config.artifactLanguage)
     );
   }
 
   writeChangeState(projectRoot, state, undefined, options.nowIso);
-
-  config.activeChangeId = changeId;
-  writeProjectConfig(projectRoot, config);
+  writeLocalSessionActiveChange(projectRoot, changeId);
   return state;
 }
 
@@ -605,9 +640,14 @@ export function listWorkspaceChanges(
   projectRoot: string,
   includeArchived: boolean = false
 ): WorkspaceChangeSummary[] {
-  const config = existsSync(getConfigPath(projectRoot))
-    ? readProjectConfig(projectRoot)
-    : null;
+  let currentActiveId: string | null = null;
+  if (existsSync(getConfigPath(projectRoot))) {
+    try {
+      currentActiveId = resolveActiveChangeId(projectRoot);
+    } catch {
+      currentActiveId = readProjectConfig(projectRoot).activeChangeId ?? null;
+    }
+  }
   const changesRoot = join(getSddRoot(projectRoot), 'changes');
   if (!existsSync(changesRoot)) return [];
 
@@ -635,7 +675,7 @@ export function listWorkspaceChanges(
           completedTasks: doneCount,
           totalTasks: parsed.tasks.length,
           updatedAt: parsed.updatedAt,
-          isActive: !isArchiveFolder && config?.activeChangeId === parsed.changeId,
+          isActive: !isArchiveFolder && currentActiveId === parsed.changeId,
           archived: isArchiveFolder || parsed.stage === 'archived',
         });
       } catch {

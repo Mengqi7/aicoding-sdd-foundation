@@ -50,31 +50,35 @@ flowchart LR
 | **[`designs/02-detailed-design-and-skills.md`](designs/02-detailed-design-and-skills.md)** | **详细设计规格**：`.sdd/` 极简目录、`state.json` 与 `context-digest.md` 协议、`sdd` CLI 6 条核心命令、10 大阶段 Skill 详细规格 | **权威生效** |
 | **[`designs/03-roadmap-and-taskbook.md`](designs/03-roadmap-and-taskbook.md)** | **分阶段研发路线图与任务书**：Phase 1（骨骼 CLI）→ Phase 2（前半程规划与拆解 Skill）→ Phase 3（后半程微循环与验证 Skill）→ Phase 4（多宿主插件打包） | **权威生效** |
 | **[`designs/04-engineering-contracts.md`](designs/04-engineering-contracts.md)** | **工程实施契约与模板规范**：TypeScript 核心接口定义、CLI 精确 I/O 与退出码、任务卡 Frontmatter 自动同步、中途回退协议与标准模板 | **权威生效** |
+| **[`designs/08-productization-and-openspec-fusion-design.md`](designs/08-productization-and-openspec-fusion-design.md)** | **产品级工程化升级详细设计（Rev.2）**：对标 OpenSpec 源码工程拆解、三方专家评审修正、无损基线沙箱与净室验收架构 | **权威生效** |
 
 ---
 
-## 四、 OpenSpec 同款丝滑对话动作 + 硬核 CLI 命令一览（v3.0）
+## 四、 丝滑对话动作 + 工业级确定性护栏 CLI（v4.0）
 
-### 1. 在任意 AI 编程助手中（支持 OMP、Claude、Codex、Cursor、Copilot、CodeBuddy、Trae、Cline、Gemini 等 21+ 工具）：
+### 1. 在任意 AI 编程助手中（默认 `core` 极简档位，原生适配 OMP、Claude、Codex、Cursor、Copilot、CodeBuddy、Trae、Cline、Gemini 等 21+ 工具）：
 ```text
-/sdd-explore                # 1. 自由探索：阅读存量代码与活体规格、探讨方案，不建空壳目录
+/sdd-explore                # 1. 自由探索：阅读存量调用链与活体规格、权衡方案，不建空目录
 /sdd-propose add-audit-log  # 2. 一键立项：一步生成需求+增量规格+精炼设计+原子任务卡（编码前仅审 1 次！）
-/sdd-apply                  # 3. 流式实现：逐卡编码 + 真单测 + sha256 防篡改快照一键打卡
-/sdd-archive                # 4. 合并归档：自动将增量规格合入 .sdd/specs/ 活体规格库并迁入 changes/archive/
+/sdd-apply                  # 3. 受控实现：逐卡编码 + 实测回执锁卡；探索失败支持 sdd revert-card 字节级无损回滚
+/sdd-verify                 # 4. 净室双盲验收：导出有界审计包并调度只读 sdd-judge 子代理执行独立沙箱实证
+/sdd-archive                # 5. 合并归档：自动将四向增量规格合入 .sdd/specs/ 活体规格库并迁入 changes/archive/
 ```
 *(注：Claude / CodeBuddy / Gemini / Lingma 亦支持 `/sdd:propose` 命名空间语法；OpenAI Codex 使用 `$sdd-propose`。)*
 
-### 2. 终端 CLI 命令一览：
+### 2. 终端核心 CLI 命令一览（兼容 Node >=18/20 LTS 零依赖直跑，任意子目录自动向上寻根）：
 ```bash
-sdd init [--tools <omp,claude,cursor...|all>] [--lang zh-CN|en]  # 初始化并自动探测当前仓库 AI 助手
-sdd update [--tools <list|all>]               # 一键刷新全局与项目内所有 AI 工具的技能与斜杠命令
-sdd propose "<标题>" [--id <slug>] [--finish] # 一键创建提案骨架，起草完毕后 --finish 进入唯一一次审核门
-sdd done [T01] [--run-verify]                 # 单卡一键执行真测、反假测扫描、sha256 快照锁卡并勾选 [x]
-sdd list [--specs] [--archived]               # 查看进行中变更进度、历史归档或 .sdd/specs/ 活体规格库
-sdd show [change-or-spec]                     # 查看指定变更详情或某个领域规格的全部需求条目
-sdd sync / sdd archive [id]                   # 将增量规格合并进 .sdd/specs/，或一键合并并迁入 changes/archive/
-sdd next [--slice] / sdd check [--run-verify] # 获取精确上下文章节切片，或运行越界与假测检核
-sdd note / sdd handoff / sdd doctor           # 记录死路记忆、导出跨窗口恢复胶囊、诊断工作区健康度
+sdd init [--tools <list|all>] [--profile core|full] [--dry-run] [--uninstall]  # 安全初始化与指纹对账（保留用户手改文件）
+sdd update [--tools <list>] [--dry-run] [--force]                              # 刷新工具技能与命令（自动识别并保留用户手改项）
+sdd propose "<标题>" [--id <slug>] [--spec <domain>] [--finish]                # 一键创建提案骨架，--finish 进入蓝图审核门
+sdd status [--slice] [--graph]                                                 # 查看产物依赖图、激活卡片、作用域死路预警与设计切片
+sdd instructions [proposal|specs|design|tasks|apply]                           # 编译输出单步精准执行指令契约
+sdd done [T01] [--run-verify]                                                  # 单卡一键实测、LF 归一化回执签发、快照锁卡并勾选 [x]
+sdd revert-card [--note "<踩坑原因>"]                                          # 字节级无损回滚本卡净增量（严保卡前未提交代码）并自动打标死路
+sdd check [--run-verify] [--packet] [--ci --base <ref>]                        # 运行基线越界与反假测扫描、导出净室审计包或执行 CI 零信任门禁
+sdd list [--specs] [--archived] / sdd show [id] [--ref <repoId>]               # 查看变更进度、本仓活体规格或跨仓只读引用规格
+sdd sync / sdd archive [--bulk]                                                # 四向合并增量规格，或执行预检式原子归档
+sdd note [--dead-end "..."] / sdd handoff / sdd doctor                         # 自动绑定作用域记录死路、导出跨会话恢复胶囊、健康诊断
 ```
 
 ## xLink / xHermes 自包含适配包

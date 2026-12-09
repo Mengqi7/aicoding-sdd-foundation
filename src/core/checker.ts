@@ -14,18 +14,33 @@
  *    通过后写入 `verifiedAt` 实测凭证，失败时附带末尾 20 行真实报错日志。
  */
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 import {
   isExemptSystemFile,
+  isValidChangeState,
   matchesWriteScope,
   normalizeRelPath,
+  SddCliError,
   type ChangeState,
   type CheckIssue,
   type CheckReport,
   type TaskStateItem,
 } from './schema.ts';
+import { getSddLocalDir } from './rootResolver.ts';
+import { writeTextFileAtomic } from './fileView.ts';
+import { filterTrueTaskDeltaFiles } from './sandbox.ts';
+import {
+  buildVerificationReceipt,
+  checkVerifyCmdAuthenticity,
+  isTestFilePath,
+  scanLexicalCode,
+  scanSingleTestFile,
+  verifyLatestOwnerReceipts,
+} from './testGuard.ts';
+import { syncTasksMarkdownAndState } from './taskTracker.ts';
+import { detectParallelChangeConflicts, validateSpecsAndChanges } from './specs.ts';
 import { scanAndSyncTaskCards } from './frontmatter.ts';
 import { inspectDigestWaterline } from './digest.ts';
 import {
@@ -34,11 +49,12 @@ import {
 } from './snapshots.ts';
 import {
   getChangeDir,
+  getConfigPath,
   getDigestPath,
   readChangeState,
+  readProjectConfig,
   writeChangeState,
 } from './workspace.ts';
-
 export { isExemptSystemFile, matchesWriteScope };
 
 /**
@@ -200,6 +216,23 @@ export function runSoftCheck(
       writeChangeState(projectRoot, state);
       checkRtmCoverage(changeDir, state, issues);
       checkTaskScopeGranularity(state, issues);
+      for (const task of state.tasks) {
+        checkVerifyCmdAuthenticity(task, issues);
+      }
+      const boxSync = syncTasksMarkdownAndState(
+        join(changeDir, '03-tasks.md'),
+        '03-tasks.md',
+        state.tasks
+      );
+      if (boxSync.unverifiedTickedTaskIds.length > 0) {
+        issues.push({
+          level: 'warn',
+          code: 'UNVERIFIED_CHECKBOX_TICK',
+          file: '03-tasks.md',
+          message: `检测到 03-tasks.md 中手工勾选了尚未通过验证锁卡的任务：${boxSync.unverifiedTickedTaskIds.join(', ')}。`,
+          suggestion: '手工修改 [x] 不会执行 verifyCmd 与文件快照锁定，请运行 `sdd done --run-verify` 完成正式打卡。',
+        });
+      }
     }
   } else if (state.stage === 'verify') {
     checkMarkdownArtifact(
@@ -284,6 +317,20 @@ export function runSoftCheck(
       null;
 
     if (activeTask) {
+      checkVerifyCmdAuthenticity(activeTask, issues);
+
+      // 计算本卡真增量改动集 Δ(T_i)：自动豁免开工前已存在且哈希未变的无关存量脏文件！
+      const effectiveModifiedFiles =
+        options.mockModifiedFiles !== undefined
+          ? modifiedFiles
+          : filterTrueTaskDeltaFiles(
+              projectRoot,
+              state.changeId,
+              activeTask,
+              modifiedFiles,
+              gitAvailable
+            ).deltaFiles;
+
       const doneScopes: string[] = [];
       for (const t of state.tasks) {
         if (t.status === 'done') {
@@ -293,14 +340,12 @@ export function runSoftCheck(
 
       const tamperedDetails: string[] = [];
 
-      for (const modFile of modifiedFiles) {
-        // (1) 当前激活任务卡显式允许的范围 -> 直接放行
+      for (const modFile of effectiveModifiedFiles) {
         const inActiveScope = activeTask.writeScope.some((scope) =>
           matchesWriteScope(modFile, scope)
         );
         if (inActiveScope) continue;
 
-        // (2) 曾属于前序已完成卡的范围 -> 校验快照哈希是否被当前卡偷偷篡改
         const inDoneScope = doneScopes.some((scope) =>
           matchesWriteScope(modFile, scope)
         );
@@ -319,7 +364,6 @@ export function runSoftCheck(
           continue;
         }
 
-        // (3) 既不在当前卡也不在前序已完成卡 -> 越界修改
         outOfScopeFiles.push(modFile);
       }
 
@@ -334,11 +378,10 @@ export function runSoftCheck(
           file: outOfScopeFiles.join(', '),
           message: `检测到 ${outOfScopeFiles.length} 个文件改动超出当前任务卡 [${activeTask.id}] 的 writeScope (${activeTask.writeScope.join(', ')})：${outOfScopeFiles.join(', ')}${tamperSuffix}`,
           suggestion:
-            '请确认：(A) 若该修改确属本卡必要范围，请将其路径补充至当前任务卡 Frontmatter 的 writeScope 中；(B) 若属顺手误改或误动前序卡文件，请立即回滚。',
+            '请确认：(A) 若该修改确属本卡必要范围，请将其路径补充至当前任务卡 Frontmatter 的 writeScope 中；(B) 若属顺手误改或误动前序卡文件，请立即运行 `sdd revert-card` 或手动回滚。',
         });
       }
 
-      // 在 test 或 review 子步对本卡涉及的测试文件进行反作弊静态扫描
       const activeSub =
         activeTask.subSteps.code !== 'done'
           ? 'code'
@@ -349,11 +392,11 @@ export function runSoftCheck(
         (activeSub === 'test' || activeSub === 'review' || options.runVerify) &&
         options.mockModifiedFiles === undefined
       ) {
-        scanTaskTestAuthenticity(projectRoot, activeTask, modifiedFiles, issues);
+        scanTaskTestAuthenticity(projectRoot, activeTask, effectiveModifiedFiles, issues);
       }
 
-      // 执行任务卡声明的真实 `verifyCmd`（含大缓冲、超时保护与实测凭证写回）
       if (options.runVerify && activeTask.verifyCmd) {
+        const startMs = Date.now();
         const verifyRes = spawnSync(activeTask.verifyCmd, {
           cwd: projectRoot,
           shell: true,
@@ -361,6 +404,7 @@ export function runSoftCheck(
           timeout: 120_000,
           maxBuffer: 16 * 1024 * 1024,
         });
+        const durationMs = Date.now() - startMs;
 
         if (verifyRes.error || verifyRes.status !== 0) {
           const combinedOut = `${verifyRes.stdout ?? ''}\n${verifyRes.stderr ?? ''}`.trim();
@@ -374,11 +418,53 @@ export function runSoftCheck(
             suggestion: '请根据真实测试报错修复业务代码缺陷，严禁通过删减断言、.skip 或假 Mock 绕过测试。',
           });
         } else {
-          // 测试真实通过，记录时间戳凭证到当前任务卡状态
-          activeTask.verifiedAt = new Date().toISOString();
+          const nowIso = new Date().toISOString();
+          activeTask.verifiedAt = nowIso;
+          activeTask.verifyReceipt = buildVerificationReceipt(
+            projectRoot,
+            activeTask,
+            effectiveModifiedFiles,
+            durationMs,
+            nowIso
+          );
           writeChangeState(projectRoot, state);
         }
       }
+
+      if (options.mockModifiedFiles === undefined) {
+        const boxSync = syncTasksMarkdownAndState(
+          join(changeDir, '03-tasks.md'),
+          '03-tasks.md',
+          state.tasks
+        );
+        if (boxSync.unverifiedTickedTaskIds.length > 0) {
+          issues.push({
+            level: 'warn',
+            code: 'UNVERIFIED_CHECKBOX_TICK',
+            file: '03-tasks.md',
+            message: `检测到 03-tasks.md 中存在未经过正式验证打卡的 [x] 勾选任务：${boxSync.unverifiedTickedTaskIds.join(', ')}。`,
+            suggestion: '请运行 `sdd done --run-verify` 执行真实测试与快照锁定。',
+          });
+        }
+      }
+    }
+
+    if (options.mockModifiedFiles === undefined) {
+      verifyLatestOwnerReceipts(projectRoot, state, issues, 'warn');
+    }
+  } else if (state.stage === 'verify' && options.mockModifiedFiles === undefined) {
+    verifyLatestOwnerReceipts(projectRoot, state, issues, 'warn');
+  }
+
+  // 多活跃变更并行范围/规格冲突内联预警
+  if (options.mockModifiedFiles === undefined && state.stage !== 'archived') {
+    for (const conflict of detectParallelChangeConflicts(projectRoot, state.changeId)) {
+      issues.push({
+        level: 'warn',
+        code: 'PARALLEL_CHANGE_CONFLICT',
+        message: conflict.detail,
+        suggestion: '建议协调两变更合并先后顺序，或通过 `/sdd-update` 错开重叠边界。',
+      });
     }
   }
 
@@ -641,17 +727,6 @@ export function checkRtmCoverage(
   }
 }
 
-/** 判断路径是否属于测试文件 */
-function isTestFilePath(relPath: string): boolean {
-  return (
-    /(?:^|\/)(?:__tests__|tests?|e2e|cypress|playwright)(?:\/|$)/i.test(relPath) ||
-    /\.(?:test|spec)\.[a-z0-9]+$/i.test(relPath) ||
-    /(?:^|\/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+(?:Test|Tests|IT)\.(?:java|kt))$/.test(
-      relPath
-    )
-  );
-}
-
 /** 判断路径是否属于工程配置/迁移/文档类非核心源码文件 */
 function isConfigOrAssetPath(relPath: string): boolean {
   return (
@@ -727,104 +802,11 @@ function checkTaskScopeGranularity(state: ChangeState, issues: CheckIssue[]): vo
  * 否则测试断言里包含字符串 `'.skip'`（如检查文档关键字 `requiredKeywords: ['.skip']`）会被正则误判为跳过测试！
  */
 export function stripCommentsAndStrings(code: string, ext: string): string {
-  const isHashCommentLang = ext === '.py' || ext === '.rb' || ext === '.sh';
-  let out = '';
-  let i = 0;
-  const len = code.length;
-
-  while (i < len) {
-    const ch = code[i];
-    const next = code[i + 1];
-
-    // C 系单行注释 `// ...`
-    if (!isHashCommentLang && ch === '/' && next === '/') {
-      while (i < len && code[i] !== '\n') {
-        out += ' ';
-        i++;
-      }
-      continue;
-    }
-
-    // C 系多行块注释 `/* ... */`
-    if (!isHashCommentLang && ch === '/' && next === '*') {
-      out += '  ';
-      i += 2;
-      while (i < len && !(code[i] === '*' && code[i + 1] === '/')) {
-        out += code[i] === '\n' ? '\n' : ' ';
-        i++;
-      }
-      if (i < len) {
-        out += '  ';
-        i += 2;
-      }
-      continue;
-    }
-
-    // Python 三引号多行字符串 `"""..."""` 或 `'''...'''`
-    if (
-      isHashCommentLang &&
-      ((ch === '"' && next === '"' && code[i + 2] === '"') ||
-        (ch === "'" && next === "'" && code[i + 2] === "'"))
-    ) {
-      const quote = ch;
-      out += `${quote}${quote}${quote}`;
-      i += 3;
-      while (
-        i < len &&
-        !(code[i] === quote && code[i + 1] === quote && code[i + 2] === quote)
-      ) {
-        out += code[i] === '\n' ? '\n' : ' ';
-        i++;
-      }
-      if (i < len) {
-        out += `${quote}${quote}${quote}`;
-        i += 3;
-      }
-      continue;
-    }
-
-    // Python / Shell `# ...` 行注释（注意保留 Rust `#[ignore]` 属性宏不剥离！）
-    if (isHashCommentLang && ch === '#') {
-      while (i < len && code[i] !== '\n') {
-        out += ' ';
-        i++;
-      }
-      continue;
-    }
-
-    // 单引号、双引号或模板反引号字符串字面量
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const quote = ch;
-      out += quote;
-      i++;
-      while (i < len && code[i] !== quote) {
-        if (code[i] === '\\' && i + 1 < len) {
-          out += '  ';
-          i += 2;
-          continue;
-        }
-        if (quote !== '`' && code[i] === '\n') {
-          break;
-        }
-        out += code[i] === '\n' ? '\n' : ' ';
-        i++;
-      }
-      if (i < len && code[i] === quote) {
-        out += quote;
-        i++;
-      }
-      continue;
-    }
-
-    out += ch;
-    i++;
-  }
-
-  return out;
+  return scanLexicalCode(code, ext, { preserveStrings: false });
 }
 
 /**
- * 多语言测试真实性静态扫描器：精准拦截 `.only` 聚焦漏测、空测试体、`.skip/.todo` 逃避测试及零断言假测试。
+ * 多语言测试真实性静态扫描器：委托 `testGuard.ts` 执行 `.only`、空测试体、恒真伪断言、`.skip`、零断言及空 `catch` 扫描。
  */
 export function scanTaskTestAuthenticity(
   projectRoot: string,
@@ -834,7 +816,6 @@ export function scanTaskTestAuthenticity(
 ): void {
   const candidates = new Set<string>();
 
-  // 仅检查当前卡明确指向的测试文件及本次实际修改的本卡测试文件，绝不牵连无关历史测试目录
   for (const s of activeTask.writeScope) {
     const norm = normalizeRelPath(s);
     if (!norm.endsWith('/') && !norm.includes('*') && isTestFilePath(norm)) {
@@ -852,102 +833,402 @@ export function scanTaskTestAuthenticity(
   }
 
   for (const relFile of candidates) {
-    const absFile = join(projectRoot, relFile);
-    if (!existsSync(absFile)) continue;
-    try {
-      if (!statSync(absFile).isFile()) continue;
-    } catch {
-      continue;
-    }
+    scanSingleTestFile(projectRoot, relFile, issues, activeTask.writeScope);
+  }
+}
 
-    // 编译期类型断言文件（如 `*.types.ts` / `*.test-d.ts`）使用 `@ts-expect-error` 注释测试类型，跳过运行时断言扫描
-    if (/\.(?:types|test-d)\.ts$/i.test(relFile)) continue;
+/** 净室独立验收数据包输出结构（`sdd check --packet`） */
+export interface CleanRoomVerifyPacketResult {
+  ok: true;
+  changeId: string;
+  packetPath: string;
+  packetRelPath: string;
+  byteLength: number;
+  filesChangedCount: number;
+  issueCount: number;
+  judgeInstruction: string;
+}
 
-    const rawCode = readFileSync(absFile, 'utf8');
-    const ext = extname(relFile).toLowerCase();
-    const clean = stripCommentsAndStrings(rawCode, ext);
+/**
+ * 生成有界（`<=32 KiB`）的净室双盲验收数据包 `.sdd/.local/verify-packet-<changeId>.md`（闭环 `ISS-006` / `CAP-010`）：
+ * - 仅包含原始量化需求 `[REQ-*]`、增量规格 `specs/`、`02-design.md §1` 架构红线、`git diff --stat` 与有界代码差异、
+ *   各卡实测回执账本及反假测静态扫描事实；
+ * - **完全剥离开发者 Agent 在会话中的自我辩解**，供独立只读 `sdd-judge` 子代理或新窗口盲审！
+ */
+export function generateCleanRoomVerifyPacket(
+  projectRoot: string,
+  options: { changeId?: string; baseRef?: string } = {}
+): CleanRoomVerifyPacketResult {
+  const state = readChangeState(projectRoot, options.changeId);
+  const changeDir = getChangeDir(projectRoot, state.changeId);
+  const soft = runSoftCheck(projectRoot, { changeId: state.changeId });
 
-    // 1. 聚焦测试泄漏（`.only` 会导致其余用例全部被静默跳过却返回 exit 0，属高危错误）
-    if (
-      /\b(?:it|test|describe|suite|context)\s*\.\s*only\s*\(/.test(clean) ||
-      /\b(?:fit|ftest|fdescribe)\s*\(/.test(clean)
-    ) {
-      issues.push({
-        level: 'error',
-        code: 'FAKE_OR_SKIPPED_TEST',
-        file: relFile,
-        message: `测试文件 ${relFile} 残留了聚焦执行标记 (.only / fit / fdescribe)，会导致其他测试被静默跳过。`,
-        suggestion: '请移除 `.only` 并确保整个测试文件全部用例真实运行通过。',
-      });
-    }
+  const reqPath = join(changeDir, '01-explore-and-req.md');
+  const reqText = existsSync(reqPath) ? readFileSync(reqPath, 'utf8') : '_(missing 01-explore-and-req.md)_';
+  const reqLines = reqText
+    .split(/\r?\n/)
+    .filter((l) => /REQ-\d+|##\s*(?:Part\s*2|第\s*2\s*部分)|###\s*2\.[123]/i.test(l))
+    .join('\n')
+    .slice(0, 5000);
 
-    // 2. 空测试函数体（如 `it("...", () => {})` 或 Python `def test_x(): pass`）
-    const hasEmptyJsTest =
-      /\b(?:it|test)\s*\([^,]+,\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z_$][\w$]*)\s*=>\s*\{\s*\}\s*\)/.test(
-        clean
-      ) ||
-      /\b(?:it|test)\s*\([^,]+,\s*(?:async\s+)?function\s*\([^)]*\)\s*\{\s*\}\s*\)/.test(clean);
-    const hasEmptyPyTest =
-      ext === '.py' &&
-      /^\s*def\s+test_[a-zA-Z0-9_]+\s*\([^)]*\)\s*:\s*\n\s*(?:pass|\.\.\.)\s*(?:\n|$)/m.test(
-        clean
-      );
-    if (hasEmptyJsTest || hasEmptyPyTest) {
-      issues.push({
-        level: 'error',
-        code: 'FAKE_OR_SKIPPED_TEST',
-        file: relFile,
-        message: `测试文件 ${relFile} 存在空测试函数体（无任何执行与断言逻辑）。`,
-        suggestion: '请针对设计契约编写真实的调用与业务字段断言，严禁空壳测试糊弄过关。',
-      });
-    }
+  const designPath = join(changeDir, '02-design.md');
+  let designRedlines = '_(no 02-design.md)_';
+  if (existsSync(designPath)) {
+    const dNorm = readFileSync(designPath, 'utf8').replace(/\r\n/g, '\n');
+    const sec1 = dNorm.match(/^##\s*1\.[\s\S]*?(?=^##\s*2\.|$)/m);
+    designRedlines = (sec1 ? sec1[0] : dNorm).slice(0, 4000);
+  }
 
-    // 3. 无条件跳过测试（锚定测试运行器对象，避免误伤业务分页 `query.skip(10)`）
-    const hasSkippedTest =
-      /\b(?:it|test|describe|suite|context)\s*\.\s*(?:skip|todo)\s*\(/.test(clean) ||
-      /\b(?:xit|xtest|xdescribe)\s*\(/.test(clean) ||
-      (ext === '.py' && /@(?:pytest\.mark\.skip|unittest\.skip)\b/.test(clean)) ||
-      ((ext === '.java' || ext === '.kt') && /@(?:Disabled|Ignore)\b/.test(clean)) ||
-      (ext === '.rs' && /#\[\s*ignore\b/.test(clean));
+  // 提取 git diff --stat 与有界核心代码 diff（排除 .sdd/** 与锁文件，严格限制在 16KB 以内）
+  const diffArgs = options.baseRef
+    ? ['-c', 'core.quotePath=false', 'diff', `${options.baseRef}...HEAD`, '--', '.', ':!.sdd', ':!package-lock.json', ':!pnpm-lock.yaml']
+    : ['-c', 'core.quotePath=false', 'diff', 'HEAD', '--', '.', ':!.sdd', ':!package-lock.json', ':!pnpm-lock.yaml'];
+  const statRes = spawnSync('git', [...diffArgs.slice(0, 4), '--stat', ...diffArgs.slice(4)], {
+    cwd: projectRoot,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const patchRes = spawnSync('git', diffArgs, {
+    cwd: projectRoot,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
 
-    if (hasSkippedTest) {
-      issues.push({
-        level: 'warn',
-        code: 'FAKE_OR_SKIPPED_TEST',
-        file: relFile,
-        message: `测试文件 ${relFile} 包含被跳过的测试用例 (.skip / .todo / @Disabled)。`,
-        suggestion: '请修复代码使所有相关用例真实通过，禁止通过跳过报错用例凑绿灯。',
-      });
-    }
+  const diffStat =
+    statRes.status === 0 && (statRes.stdout ?? '').trim()
+      ? statRes.stdout.trim().slice(0, 3000)
+      : soft.report.modifiedFiles.join('\n') || '(working tree clean against HEAD; pass --base <branch> for committed PR diff)';
+  const rawPatch = patchRes.status === 0 ? (patchRes.stdout ?? '').trim() : '';
+  const boundedPatch =
+    rawPatch.length > 14000
+      ? `${rawPatch.slice(0, 14000)}\n... [TRUNCATED AT 14KB TO RESPECT CLEAN-ROOM CONTEXT BUDGET — inspect remaining files directly on disk]`
+      : rawPatch || '(no uncommitted diff against HEAD)';
 
-    // 4. 多语言零断言信号检测（兼容 JS/TS、Python、Go 标准库 t.Errorf/Fatalf、Java、Rust）
-    let hasAssertion = true;
-    if (ext === '.ts' || ext === '.tsx' || ext === '.js' || ext === '.jsx' || ext === '.mjs') {
-      hasAssertion = /\b(?:assert|expect|expectTypeOf|should|verify)\b|\.expect\s*\(/.test(clean);
-    } else if (ext === '.py') {
-      hasAssertion =
-        /\bassert\s+|\bpytest\.(?:raises|warns|approx)\b|\bself\.assert[A-Z]\w*\s*\(/.test(clean);
-    } else if (ext === '.go') {
-      hasAssertion =
-        /\bt\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\s*\(|\b(?:assert|require)\.[A-Z]\w*\s*\(/.test(
-          clean
-        );
-    } else if (ext === '.java' || ext === '.kt') {
-      hasAssertion = /\b(?:assert\w+|verify|assertThat)\s*\(|\.andExpect\s*\(/.test(clean);
-    } else if (ext === '.rs') {
-      hasAssertion = /\b(?:assert|assert_eq|assert_ne|debug_assert)!\s*\(|#\[\s*should_panic\b/.test(
-        clean
-      );
-    }
+  const receiptRows = state.tasks.map((t) => {
+    const rc = t.verifyReceipt
+      ? `verifiedAt=${t.verifyReceipt.verifiedAt} (${t.verifyReceipt.durationMs}ms, ${Object.keys(t.verifyReceipt.normalizedFileHashes).length} files hashed)`
+      : t.verifiedAt
+        ? `verifiedAt=${t.verifiedAt}`
+        : 'UNVERIFIED';
+    return `- [${t.status === 'done' ? 'x' : ' '}] **${t.id}** (${t.title}) | scope: \`${t.writeScope.join(', ')}\` | cmd: \`${t.verifyCmd}\` | receipt: ${rc}`;
+  });
 
-    if (!hasAssertion && clean.trim().length > 0) {
-      issues.push({
-        level: 'warn',
-        code: 'FAKE_OR_SKIPPED_TEST',
-        file: relFile,
-        message: `测试文件 ${relFile} 未检测到任何标准断言语句（疑似无断言裸调用测试）。`,
-        suggestion: '请确认测试对返回值具体字段、状态码或副作用进行了明确断言。',
-      });
+  const issueLines =
+    soft.report.issues.length > 0
+      ? soft.report.issues.map((i) => `- [${i.level.toUpperCase()}] \`${i.code}\`: ${i.message}`).join('\n')
+      : '- No static check warnings or errors.';
+
+  const packetMarkdown = `# SDD Clean-Room Blind Verification Packet: ${state.changeId}
+
+> **ROLE**: Independent Clean-Room Verifier (\`sdd-judge\`). You did NOT author this code.
+> **MANDATE**: Verify every \`[REQ-*]\` requirement against actual disk code and live command execution. Never trust task titles alone.
+
+## 1. Requirements & Acceptance Scenarios (\`01-explore-and-req.md\`)
+${reqLines || reqText.slice(0, 3000)}
+
+## 2. Global Architecture Invariants (\`02-design.md §1\`)
+${designRedlines}
+
+## 3. Task Execution & Verification Receipts Ledger
+${receiptRows.join('\n') || '_(no task cards)_'}
+
+## 4. Deterministic Static Guard Findings (\`sdd check\`)
+${issueLines}
+
+## 5. Changed Files Summary (\`git diff --stat\`)
+\`\`\`text
+${diffStat}
+\`\`\`
+
+## 6. Bounded Code Diff Excerpt
+\`\`\`diff
+${boundedPatch}
+\`\`\`
+`.slice(0, 32768);
+
+  const localDir = getSddLocalDir(projectRoot);
+  mkdirSync(localDir, { recursive: true });
+  const packetRelPath = `.sdd/.local/verify-packet-${state.changeId}.md`;
+  const packetPath = join(projectRoot, packetRelPath);
+  writeTextFileAtomic(packetPath, packetMarkdown);
+
+  return {
+    ok: true,
+    changeId: state.changeId,
+    packetPath,
+    packetRelPath,
+    byteLength: Buffer.byteLength(packetMarkdown, 'utf8'),
+    filesChangedCount: soft.report.modifiedFiles.length,
+    issueCount: soft.report.issues.length,
+    judgeInstruction: `Dispatch a fresh read-only subagent (\`sdd-judge\`) to audit "${packetRelPath}", run live sandbox probes, and write ".sdd/changes/${state.changeId}/04-verify-report.md".`,
+  };
+}
+
+/** CI 零信任门禁报告结构（`sdd check --ci`） */
+export interface CiGateReport {
+  ok: boolean;
+  changeId: string;
+  baseRef: string | null;
+  committedChangedFiles: string[];
+  outOfScopeFiles: string[];
+  specValidationOk: boolean;
+  testSuiteExecuted: boolean;
+  testSuitePassed: boolean;
+  issues: CheckIssue[];
+  markdownSummary: string;
+}
+
+function resolveCiBaseRef(projectRoot: string, explicitBase?: string): string | null {
+  const candidates = [
+    explicitBase?.trim(),
+    process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : undefined,
+    process.env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+      ? `origin/${process.env.CI_MERGE_REQUEST_TARGET_BRANCH_NAME}`
+      : undefined,
+    'origin/main',
+    'origin/master',
+    'main',
+    'master',
+    'HEAD~1',
+  ].filter((c): c is string => Boolean(c));
+
+  for (const ref of candidates) {
+    const mb = spawnSync('git', ['merge-base', ref, 'HEAD'], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (mb.status === 0 && (mb.stdout ?? '').trim()) {
+      return (mb.stdout ?? '').trim();
     }
   }
+  if (explicitBase) {
+    throw new SddCliError(
+      'INVALID_CI_BASE_REF',
+      `Cannot compute git merge-base between "${explicitBase}" and HEAD.`,
+      { target: explicitBase, fix: 'git fetch origin main --depth=50' }
+    );
+  }
+  return null;
+}
+
+/**
+ * 专为 GitHub Actions / GitLab CI / Jenkins 设计的零信任流水线硬门禁（`sdd check --ci [--base <ref>]`）：
+ * - 彻底修复复用 `git status --porcelain` 在干净 CI 检出目录恒为空数组导致 100% 虚绿放行的致命漏洞！
+ * - 强制基于 `git diff --name-only <merge-base>...HEAD`（叠加未提交工作树改动）核验：
+ *   1. 所有改动源码是否 100% 落在已完成任务卡声明的 `writeScope` 并集之内（抓获绕过 SDD 的私自提交）；
+ *   2. 需求 `REQ-*` 100% 被已完成任务卡闭合覆盖；
+ *   3. 增量规格与活体规格通过严格语义校验（`validateSpecsAndChanges --strict`）；
+ *   4. 所有变更涉及的测试文件无 `.only`、空壳或恒真伪断言；
+ *   5. 真实执行项目测试命令（除非显式 `--skip-tests`）。
+ */
+export function runCiGateCheck(
+  projectRoot: string,
+  options: {
+    changeId?: string;
+    baseRef?: string;
+    strict?: boolean;
+    skipTests?: boolean;
+  } = {}
+): { report: CiGateReport; exitCode: 0 | 2 } {
+  // 支持 PR 在推送 CI 前已运行过 `sdd archive` 的场景：若活动变更不存在，自动在 `.sdd/changes/archive/` 中定位目标归档变更！
+  let state: ChangeState;
+  let changeDir: string;
+  let isArchivedChange = false;
+  try {
+    state = readChangeState(projectRoot, options.changeId);
+    changeDir = getChangeDir(projectRoot, state.changeId);
+  } catch (err) {
+    const archiveRoot = join(projectRoot, '.sdd', 'changes', 'archive');
+    if (!existsSync(archiveRoot)) throw err;
+    const archivedDirs = readdirSync(archiveRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort((a, b) => b.localeCompare(a));
+    const matchedDir = options.changeId
+      ? archivedDirs.find((d) => d === options.changeId || d.endsWith(`-${options.changeId}`))
+      : archivedDirs[0];
+    if (!matchedDir) throw err;
+    const candDir = join(archiveRoot, matchedDir);
+    const candStatePath = join(candDir, 'state.json');
+    if (!existsSync(candStatePath)) throw err;
+    const raw = JSON.parse(readFileSync(candStatePath, 'utf8'));
+    if (!isValidChangeState(raw)) throw err;
+    state = raw;
+    changeDir = candDir;
+    isArchivedChange = true;
+  }
+  const issues: CheckIssue[] = [];
+
+  const synced = scanAndSyncTaskCards(changeDir, state.tasks);
+  if (synced.tasks.length > 0 && synced.errors.length === 0) {
+    state.tasks = synced.tasks;
+  }
+  for (const err of synced.errors) {
+    issues.push({
+      level: 'error',
+      code: 'INVALID_FRONTMATTER',
+      file: err.file,
+      message: err.message,
+      suggestion: 'Fix invalid task card YAML frontmatter.',
+    });
+  }
+
+  // 1. 计算提交区间 <merge-base>...HEAD + 工作树脏文件的完整改动集合
+  const resolvedBase = resolveCiBaseRef(projectRoot, options.baseRef);
+  const changedSet = new Set<string>(inspectGitModifiedFiles(projectRoot).files);
+
+  if (resolvedBase) {
+    const prefixRes = spawnSync('git', ['-c', 'core.quotePath=false', 'rev-parse', '--show-prefix'], {
+      cwd: projectRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const prefix = prefixRes.status === 0 ? normalizeRelPath(prefixRes.stdout ?? '') : '';
+    const diffRes = spawnSync(
+      'git',
+      ['-c', 'core.quotePath=false', 'diff', '--name-only', `${resolvedBase}...HEAD`, '--', '.'],
+      { cwd: projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    if (diffRes.status === 0) {
+      for (const raw of (diffRes.stdout ?? '').split(/\r?\n/)) {
+        let norm = normalizeRelPath(raw);
+        if (!norm) continue;
+        if (prefix) {
+          const p = prefix.endsWith('/') ? prefix : `${prefix}/`;
+          if (norm.startsWith(p)) norm = norm.slice(p.length);
+        }
+        if (norm && !isExemptSystemFile(norm)) {
+          changedSet.add(norm);
+        }
+      }
+    }
+  }
+
+  const committedChangedFiles = Array.from(changedSet).sort();
+  const allowedUnionScopes = state.tasks
+    .filter((t) => t.status === 'done' || (state.stage === 'implement' && t.id === state.activeTaskId))
+    .flatMap((t) => t.writeScope);
+
+  const outOfScopeFiles: string[] = [];
+  if (state.tasks.length > 0) {
+    for (const file of committedChangedFiles) {
+      if (!allowedUnionScopes.some((s) => matchesWriteScope(file, s))) {
+        outOfScopeFiles.push(file);
+      }
+    }
+  }
+  if (outOfScopeFiles.length > 0) {
+    issues.push({
+      level: 'error',
+      code: 'OUT_OF_SCOPE_EDIT',
+      file: outOfScopeFiles.join(', '),
+      message: `CI 门禁发现 ${outOfScopeFiles.length} 个未纳入已完成任务卡 writeScope 的越界提交文件：${outOfScopeFiles.join(', ')}`,
+      suggestion: '请核实是否为计划外混入修改，或在对应任务卡补充契约范围。',
+    });
+  }
+
+  // 2. 校验任务完成度与 RTM 覆盖率
+  const incomplete = state.tasks.filter((t) => t.status !== 'done' && t.status !== 'skipped');
+  if (incomplete.length > 0) {
+    issues.push({
+      level: 'error',
+      code: 'EMPTY_TASKS',
+      message: `尚有 ${incomplete.length} 张任务卡未完成打卡 (${incomplete.map((t) => t.id).join(', ')})。`,
+      suggestion: '合并前须完成所有计划内任务卡并通过实测。',
+    });
+  }
+  checkRtmCoverage(changeDir, state, issues, true);
+
+  // 3. 扫描本次 PR 触碰的全部测试文件真实性（无论当前处于哪个阶段）
+  const allTaskScopes = state.tasks.flatMap((t) => t.writeScope);
+  for (const file of committedChangedFiles) {
+    if (isTestFilePath(file)) {
+      scanSingleTestFile(projectRoot, file, issues, allTaskScopes);
+    }
+  }
+  for (const t of state.tasks) {
+    checkVerifyCmdAuthenticity(t, issues);
+  }
+  verifyLatestOwnerReceipts(projectRoot, state, issues, 'warn');
+
+  // 4. 增量规格与活体规格严格语义校验
+  const specVal = validateSpecsAndChanges(projectRoot, {
+    ...(isArchivedChange ? { all: true } : { target: state.changeId }),
+    strict: options.strict ?? true,
+  });
+  if (!specVal.ok) {
+    for (const item of specVal.items) {
+      for (const spIssue of item.issues) {
+        if (spIssue.level === 'ERROR' || (options.strict && spIssue.level === 'WARNING')) {
+          issues.push({
+            level: 'error',
+            code: 'MISSING_SECTION',
+            file: spIssue.path,
+            message: `[Spec Validate] ${spIssue.message}`,
+            suggestion: 'Run `sdd validate --strict` and fix delta spec requirement/scenario blocks.',
+          });
+        }
+      }
+    }
+  }
+
+  // 5. 执行真实测试命令（不信任本地静态回执 JSON 代替 CI 真跑测试！）
+  let testSuiteExecuted = false;
+  let testSuitePassed = true;
+  if (!options.skipTests && existsSync(getConfigPath(projectRoot))) {
+    const cfg = readProjectConfig(projectRoot);
+    const testCmd = cfg.commands?.test?.trim();
+    if (testCmd) {
+      testSuiteExecuted = true;
+      const res = spawnSync(testCmd, {
+        cwd: projectRoot,
+        shell: true,
+        encoding: 'utf8',
+        timeout: 180_000,
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      if (res.error || res.status !== 0) {
+        testSuitePassed = false;
+        const tail = `${res.stdout ?? ''}\n${res.stderr ?? ''}`.trim().split(/\r?\n/).slice(-20).join('\n');
+        issues.push({
+          level: 'error',
+          code: 'VERIFY_CMD_FAILED',
+          message: `CI 测试套件执行失败 (${testCmd}):\n${tail}`,
+          suggestion: 'Fix failing tests before merging.',
+        });
+      }
+    }
+  }
+
+  const blockingErrors = issues.filter(
+    (i) => i.level === 'error' || (options.strict && i.level === 'warn')
+  );
+  const ok = blockingErrors.length === 0;
+
+  const mdLines = [
+    `## SDD Zero-Trust CI Gate: ${ok ? 'PASSED ✅' : 'BLOCKED ❌'} (\`${state.changeId}\`)`,
+    `- **Stage**: \`${state.stage}\` | **Tasks**: ${state.tasks.filter((t) => t.status === 'done').length}/${state.tasks.length} done`,
+    `- **Diff Base**: \`${resolvedBase ? resolvedBase.slice(0, 12) : 'working-tree'}\` (${committedChangedFiles.length} non-exempt files changed, ${outOfScopeFiles.length} out-of-scope)`,
+    `- **Spec Validation**: ${specVal.ok ? 'OK' : 'FAILED'} | **Test Suite**: ${testSuiteExecuted ? (testSuitePassed ? 'PASSED' : 'FAILED') : 'SKIPPED'}`,
+    ...(issues.length > 0
+      ? ['', '### Findings', ...issues.map((i) => `- **[${i.level.toUpperCase()}] \`${i.code}\`**: ${i.message}`)]
+      : []),
+  ];
+
+  const report: CiGateReport = {
+    ok,
+    changeId: state.changeId,
+    baseRef: resolvedBase,
+    committedChangedFiles,
+    outOfScopeFiles,
+    specValidationOk: specVal.ok,
+    testSuiteExecuted,
+    testSuitePassed,
+    issues,
+    markdownSummary: mdLines.join('\n'),
+  };
+
+  return { report, exitCode: ok ? 0 : 2 };
 }

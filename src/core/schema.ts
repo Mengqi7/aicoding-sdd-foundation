@@ -8,6 +8,8 @@
  * 3. 目录边界安全：所有外部传入的 changeId 必须经过白名单字符校验，杜绝 `../` 路径穿越写盘。
  */
 
+import { createHash } from 'node:crypto';
+
 /** 研发轨道类型：小改快车道（fast） | 标准功能流（standard） | 长任务分期流（epic） */
 export type TrackType = 'fast' | 'standard' | 'epic';
 
@@ -36,6 +38,114 @@ export type HostType = 'claude' | 'codex' | 'cursor' | 'copilot';
 /** 项目产物语言类型：简体中文（默认）或英文 */
 export type ArtifactLanguage = 'zh-CN' | 'en';
 
+/** 工作流安装裁剪档位：core（默认核心流式技能）| full（全量动作）| custom */
+export type ProfileType = 'core' | 'full' | 'custom';
+
+/** 宿主适配物投递模式：仅技能 | 仅斜杠命令 | 双投递 */
+export type DeliveryMode = 'skills' | 'commands' | 'both';
+
+/** 无状态跨仓只读规格引用配置项（无需全局 Store 注册表或文件锁） */
+export type CrossRepoReference =
+  | string
+  | {
+      /** 引用别名 ID，如 "backend"、"algo"，供 `sdd show <domain> --ref <id>` 使用 */
+      id: string;
+      /** 目标仓库 `.sdd/specs`（或仓库根目录）相对/绝对路径 */
+      path: string;
+      /** 可选的人类可读说明 */
+      label?: string;
+    };
+
+/** 支持挂载纯声明式 Agent 指令的生命周期钩子时点枚举（严禁配置自动执行 Shell 以防 Git Clone RCE） */
+export type BuiltInLifecycleHook =
+  | 'change.create.before'
+  | 'change.create.completed'
+  | 'change.propose.before'
+  | 'change.propose.completed'
+  | 'change.apply.before'
+  | 'change.apply.completed'
+  | 'change.verify.before'
+  | 'change.verify.completed'
+  | 'change.archive.before'
+  | 'change.archive.completed';
+
+/** 纯声明式生命周期动作定义（仅含给 Agent 的文本规程，不含可执行 Shell 字段） */
+export interface LifecycleActionDef {
+  title?: string;
+  description?: string;
+  instructions: string;
+}
+
+/** 生命周期触发绑定条目 */
+export interface LifecycleTriggerDef {
+  on: BuiltInLifecycleHook | `custom.${string}`;
+  action: string;
+  mode: 'suggest' | 'auto';
+}
+
+/** 项目级纯声明式生命周期配置块 */
+export interface LifecycleConfig {
+  actions: Record<string, LifecycleActionDef>;
+  triggers: LifecycleTriggerDef[];
+}
+
+/** 解析后的待执行生命周期动作项 */
+export interface ResolvedLifecycleAction {
+  id: string;
+  hook: string;
+  mode: 'suggest' | 'auto';
+  title: string;
+  description?: string;
+  instructions: string;
+}
+
+/** 单张任务卡实测验证回执凭证（使用 LF 归一化 SHA-256，跨 Windows/Linux CI 一致） */
+export interface VerificationReceiptEntry {
+  verifiedAt: string;
+  verifyCmd: string;
+  exitCode: number;
+  durationMs: number;
+  /** 受控修改文件的 LF 归一化 SHA-256 映射表 */
+  normalizedFileHashes: Record<string, string>;
+}
+
+/** 统一结构化错误与可复制自愈修复建议（对齐 OpenSpec Diagnostic 契约） */
+export interface SddDiagnostic {
+  severity: 'error' | 'warning' | 'info';
+  code: string;
+  message: string;
+  target?: string;
+  /** 经平台安全转义、可直接粘贴至终端执行的修复指令 */
+  fix?: string;
+}
+
+/**
+ * 携带精确退出码（`1` 参数/运行时错误 | `2` 确认门或质量门禁软拦截）与自愈建议的标准异常类。
+ */
+export class SddCliError extends Error {
+  readonly code: string;
+  readonly exitCode: 1 | 2;
+  readonly diagnostic: SddDiagnostic;
+
+  constructor(
+    code: string,
+    message: string,
+    options: { exitCode?: 1 | 2; target?: string; fix?: string; severity?: 'error' | 'warning' } = {}
+  ) {
+    super(message.startsWith(`${code}:`) ? message : `${code}: ${message}`);
+    this.name = 'SddCliError';
+    this.code = code;
+    this.exitCode = options.exitCode ?? 1;
+    this.diagnostic = {
+      severity: options.severity ?? 'error',
+      code,
+      message: this.message,
+      ...(options.target ? { target: options.target } : {}),
+      ...(options.fix ? { fix: options.fix } : {}),
+    };
+  }
+}
+
 /**
  * 1. 项目级配置文件结构（对应 `.sdd/config.json`）
  * 用于记录默认轨道、产物语言、当前活动变更指针及项目级标准命令。
@@ -57,6 +167,14 @@ export interface SddProjectConfig {
   aiTools?: string[];
   /** 项目级自定义阶段规则（对标 OpenSpec rules 注入，按阶段自动注入到执行规程中） */
   rules?: Partial<Record<Exclude<StageName, 'archived'>, string[]>>;
+  /** 安装裁剪档位（默认 'core'：仅安装 sdd 路由 + 核心流式技能，消除菜单爆炸） */
+  profile?: ProfileType;
+  /** 投递表面模式（skills | commands | both） */
+  delivery?: DeliveryMode;
+  /** 跨仓只读活体规格引用列表（如前后端/算法多仓协同） */
+  references?: CrossRepoReference[];
+  /** 纯声明式 Agent 生命周期扩展钩子 */
+  lifecycle?: LifecycleConfig;
 }
 
 /**
@@ -82,6 +200,8 @@ export interface TaskStateItem {
   verifyCmd: string;
   /** 最近一次通过 `verifyCmd` 真实执行验证的 UTC ISO 时间戳凭证 */
   verifiedAt?: string;
+  /** 实测验证回执账本条目（记录 LF 归一化文件哈希与耗时，防测后漏跑） */
+  verifyReceipt?: VerificationReceiptEntry;
   /** 任务卡整体状态 */
   status: ItemStatus;
   /** 单卡内部 `code -> test -> review` 微循环状态 */
@@ -156,6 +276,22 @@ export interface ActionPacket {
   instruction: string;
   /** 当处于 `waiting_human_approval` 时需要向用户展示的确认提示 */
   humanCheckpointPrompt: string | null;
+  /** 命中当前激活卡片 writeScope 的高危历史/当前死路预警（最多置顶 5 条） */
+  activeScopeWarnings?: string[];
+  /** 按当前模块路径/标题自动反向关联到的 `.sdd/specs/` 领域规格列表 */
+  relatedSpecs?: string[];
+  /** 跨仓只读引用规格摘要索引（有界 <=4KB，附按需拉取指令） */
+  referencedRepos?: Array<{
+    id: string;
+    path: string;
+    available: boolean;
+    specs: Array<{ domain: string; summary: string }>;
+    fetchExample: string;
+  }>;
+  /** 多活跃变更间的 writeScope 或同领域规格并行冲突提醒 */
+  conflictWarnings?: string[];
+  /** 当前阶段绑定的纯声明式生命周期钩子动作列表 */
+  lifecycleActions?: ResolvedLifecycleAction[];
 }
 
 /**
@@ -173,7 +309,15 @@ export type CheckIssueCode =
   | 'OUT_OF_SCOPE_EDIT'
   | 'FAKE_OR_SKIPPED_TEST'
   | 'VERIFY_CMD_FAILED'
-  | 'DIGEST_WATERLINE_WARN';
+  | 'DIGEST_WATERLINE_WARN'
+  | 'LOCKED_CARD_TAMPERED'
+  | 'TAUTOLOGICAL_ASSERTION'
+  | 'SWALLOWED_ERROR_TEST'
+  | 'SELF_MOCKED_SUT'
+  | 'TRIVIAL_VERIFY_CMD'
+  | 'STALE_VERIFICATION_RECEIPT'
+  | 'UNVERIFIED_CHECKBOX_TICK'
+  | 'PARALLEL_CHANGE_CONFLICT';
 
 /** 单条检核告警或错误项 */
 export interface CheckIssue {
@@ -431,4 +575,63 @@ export function isValidChangeState(obj: unknown): obj is ChangeState {
     typeof candidate.stages === 'object' &&
     candidate.stages !== null
   );
+}
+
+/**
+ * 提取作用域模式的基础目录或文件前缀（剥离尾部通配符 `*` / `**`），用于零依赖双向作用域交集判定。
+ */
+function extractScopeBasePrefix(scopeEntry: string): string {
+  const norm = normalizeRelPath(scopeEntry);
+  const starIdx = norm.indexOf('*');
+  const base = starIdx === -1 ? norm : norm.slice(0, starIdx);
+  return base.replace(/\/+$/, '');
+}
+
+/**
+ * 零外部依赖判定两个路径/Glob 作用域（如 `src/auth/**` 与 `src/auth/login.ts` 或 `src/`）是否存在交集重叠。
+ * 供“跨变更并行冲突雷达”与“历史死路按卡作用域自动召回”共用。
+ */
+export function scopesOverlap(scopeA: string, scopeB: string): boolean {
+  const a = normalizeRelPath(scopeA);
+  const b = normalizeRelPath(scopeB);
+  if (!a || !b) return false;
+  if (a === b || a === '*' || a === '**' || b === '*' || b === '**') return true;
+  if (matchesWriteScope(a, b) || matchesWriteScope(b, a)) return true;
+
+  const baseA = extractScopeBasePrefix(a);
+  const baseB = extractScopeBasePrefix(b);
+  if (!baseA || !baseB) return true;
+  if (baseA === baseB) return true;
+
+  const aHasWildOrDir = a.includes('*') || a.endsWith('/') || !/\.[a-z0-9]+$/i.test(baseA);
+  const bHasWildOrDir = b.includes('*') || b.endsWith('/') || !/\.[a-z0-9]+$/i.test(baseB);
+
+  if (aHasWildOrDir && baseB.startsWith(`${baseA}/`)) return true;
+  if (bHasWildOrDir && baseA.startsWith(`${baseB}/`)) return true;
+  return false;
+}
+
+/**
+ * 计算跨操作系统一致的文件内容 SHA-256 摘要：
+ * - 若前 8KB 包含 `\0` 字节则视为二进制文件，直接对原始字节哈希；
+ * - 否则视为 UTF-8 文本文件，剥离 BOM 并将 `\r\n` 归一化为 `\n` 后哈希，
+ *   彻底消除 Windows CRLF 开发机与 Linux LF CI 流水线之间的哈希漂移。
+ */
+export function computeNormalizedSha256(rawBuffer: Buffer): string {
+  const probeLen = Math.min(rawBuffer.length, 8192);
+  let isBinary = false;
+  for (let i = 0; i < probeLen; i++) {
+    if (rawBuffer[i] === 0) {
+      isBinary = true;
+      break;
+    }
+  }
+  if (isBinary) {
+    return createHash('sha256').update(rawBuffer).digest('hex');
+  }
+  const normalizedText = rawBuffer
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n');
+  return createHash('sha256').update(normalizedText, 'utf8').digest('hex');
 }
