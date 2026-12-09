@@ -29,10 +29,13 @@ export type SubStepName = 'code' | 'test' | 'review';
 /** Supported AI Agent host types */
 export type HostType = 'claude' | 'codex' | 'cursor' | 'copilot';
 
+export type ArtifactLanguage = 'zh-CN' | 'en';
+
 /** 1. Project-level configuration (.sdd/config.json) */
 export interface SddProjectConfig {
   schemaVersion: '1.0';
   projectName: string;
+  artifactLanguage?: ArtifactLanguage;
   defaultTrack: TrackType;
   activeChangeId: string | null;
   commands: {
@@ -98,6 +101,11 @@ export interface ActionPacket {
     writeScope: string[];
     verifyCmd: string;
   } | null;
+  artifactLanguage: ArtifactLanguage;
+  taskProgress: {
+    currentPhase: { done: number; registered: number };
+    allRegistered: { done: number; registered: number };
+  };
   activeSkillPaths: string[];
   activeSkillProtocol?: string;
   requiredContextFiles: string[];
@@ -112,6 +120,7 @@ export type CheckIssueCode =
   | 'EMPTY_TASKS'
   | 'INVALID_FRONTMATTER'
   | 'UNCOVERED_REQUIREMENT'
+  | 'GIT_SCOPE_UNAVAILABLE'
   | 'OUT_OF_SCOPE_EDIT'
   | 'VERIFY_CMD_FAILED';
 export interface CheckIssue {

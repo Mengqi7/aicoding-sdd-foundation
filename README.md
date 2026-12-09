@@ -7,7 +7,7 @@
 
 ## 一、 为什么需要这个插件？（核心定位）
 
-在使用 Claude Code、Codex、Cursor、Copilot、DeepSeek Harness 等 AI 工具写代码时：
+在使用 Claude Code、Codex、xLink生态、Copilot、DeepSeek Harness 等 AI 工具写代码时：
 - **裸用 AI Agent（Vibe Coding）**：大模型是“单会话贪婪执行器”，拿到需求直接脑补假设开写、不看存量代码乱造轮子、长对话上下文压缩后严重失忆（重走死路）、顺手乱改无关文件、写空断言假测试糊弄交付。
 - **仅装原生 OpenSpec**：只有静态的文件夹和空 Markdown 模板，没有教 AI 怎么做好设计、怎么拆解合理颗粒度的专家方法论；进入 `apply` 阶段后依然是一口气放羊式写代码，管不住越界，也管不到真测试与本地沙箱验证。
 
@@ -63,3 +63,17 @@ npx sdd check [--json]                 # 【软检核雷达】检查阶段产物
 npx sdd note --decision "..." --dead-end "..."  # 记录核心决策与“已排除的死路”，防止上下文压缩后失忆重踩坑
 npx sdd advance [--approve]            # 推进单卡微循环或阶段流转（关键节点经人工确认后 --approve 放行）
 ```
+
+
+## xLink / xHermes 自包含适配包
+
+本仓库提供 `xlink-sdd` 入口技能和配套 CLI。它是兼容适配产物，不代表已经上架市场或通过赛事资格核验。
+
+```bash
+node scripts/package-xlink.mjs --out releases/my-new-release
+```
+输出目录必须不存在；将输出的 `xlink-sdd/` 目录压成单根 ZIP 后，对照市场要求上传。包内含入口 `SKILL.md`、`scripts/sdd.mjs`、运行代码与模板；无需 npm 全局安装。
+在业务项目 cwd 使用安装目录的绝对路径运行 `node "<技能安装目录>/scripts/sdd.mjs" next --json`。
+入口将关闭自动全局技能注册；现有普通 CLI 安装行为不变。
+详细说明见 `distribution/xlink-sdd/references/INSTALL.md`。
+已验证本地打包与 CLI 冒烟；图形界面导入、真实模型使用与市场元数据要求仍待核实。

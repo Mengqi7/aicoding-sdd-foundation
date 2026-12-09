@@ -167,6 +167,11 @@ verifyCmd: npm test
       advanceWorkflow(root);
       const afterP1 = advanceWorkflow(root);
       assert.equal(afterP1.toStage, 'verify');
+      assert.equal(advanceWorkflow(root, { nextPhase: true }).exitCode, 2);
+      advanceWorkflow(root);
+      assert.equal(advanceWorkflow(root, { nextPhase: true }).exitCode, 2);
+      advanceWorkflow(root, { approve: true });
+      advanceWorkflow(root);
 
       // Roll into Phase 2 using --next-phase!
       const rollP2 = advanceWorkflow(root, {
@@ -197,6 +202,38 @@ verifyCmd: npm test
       assert.equal(p2Impl.toStage, 'implement');
       assert.equal(p2Impl.packet.activePhase, 2);
       assert.equal(p2Impl.activeTaskId, 'T02');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps future cards pending until the current phase is verified and archived', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-p4-future-'));
+    try {
+      startOrSwitchChange(root, { title: 'Phased app', changeId: 'phased' });
+      advanceWorkflow(root, { skipTo: 'decompose' });
+      const tasks = join(getChangeDir(root, 'phased'), 'tasks');
+      for (const [id, phase, dependsOn] of [['T01', 1, '[]'], ['T02', 2, '[T01]']]) {
+        writeFileSync(join(tasks, `${id}.md`),
+          `---\nid: ${id}\nphase: ${phase}\ntitle: ${id}\ndependsOn: ${dependsOn}\nwriteScope: [src/${id}.ts]\nverifyCmd: npm test\n---\n`);
+      }
+      advanceWorkflow(root);
+      const started = advanceWorkflow(root, { approve: true });
+      assert.equal(started.packet.track, 'epic');
+      advanceWorkflow(root);
+      advanceWorkflow(root);
+      const verified = advanceWorkflow(root);
+      assert.equal(verified.toStage, 'verify');
+      assert.equal(verified.activeTaskId, null);
+      assert.deepEqual(verified.packet.taskProgress, {
+        currentPhase: { done: 1, registered: 1 },
+        allRegistered: { done: 1, registered: 2 },
+      });
+      advanceWorkflow(root);
+      advanceWorkflow(root, { approve: true });
+      const archived = advanceWorkflow(root);
+      assert.match(archived.packet.instruction, /--next-phase/);
+      assert.equal(advanceWorkflow(root, { nextPhase: true }).packet.activePhase, 2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

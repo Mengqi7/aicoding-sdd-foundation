@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -28,6 +28,53 @@ function runSdd(
 }
 
 describe('P1-T05: CLI subprocess E2E workflow & Git scope radar', () => {
+  it('does not approve a stage before opening its confirmation gate', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-cli-gate-'));
+    try {
+      runSdd(root, ['start', 'Export Users']);
+      const early = runSdd(root, ['advance', '--approve']);
+      assert.equal(early.status, 2);
+      assert.equal(early.json.toStage, 'explore_clarify');
+      assert.equal(early.json.approvalStatus, 'working');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('persists the artifact language without rewriting existing Markdown', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-cli-lang-'));
+    try {
+      assert.equal(runSdd(root, ['init', '--lang', 'fr']).status, 1);
+      assert.equal(runSdd(root, ['init']).status, 0);
+      const start = runSdd(root, ['start', '导出用户', '--id', 'zh-export']);
+      assert.equal(start.json.artifactLanguage, 'zh-CN');
+      const change = join(root, '.sdd', 'changes', 'zh-export');
+      const req = join(change, '01-explore-and-req.md');
+      const original = readFileSync(req, 'utf8');
+      assert.match(original, /^# 01\. 探索与需求:/);
+      assert.match(readFileSync(join(change, 'context-digest.md'), 'utf8'), /^# 上下文摘要:/);
+      runSdd(root, ['advance']);
+      runSdd(root, ['advance', '--approve']);
+      assert.match(readFileSync(join(change, '02-design.md'), 'utf8'), /^# 02\. 技术设计:/);
+
+      assert.equal(runSdd(root, ['init', '--lang', 'en']).status, 0);
+      assert.equal(readFileSync(req, 'utf8'), original);
+      const next = runSdd(root, ['start', 'Export Users', '--id', 'en-export']);
+      assert.equal(next.json.artifactLanguage, 'en');
+      const english = readFileSync(join(root, '.sdd', 'changes', 'en-export', '01-explore-and-req.md'), 'utf8');
+      assert.match(english, /^# 01\. Explore & Requirements:/);
+      assert.doesNotMatch(english, /\p{Script=Han}/u);
+
+      const configPath = join(root, '.sdd', 'config.json');
+      const config = JSON.parse(readFileSync(configPath, 'utf8'));
+      delete config.artifactLanguage;
+      writeFileSync(configPath, JSON.stringify(config));
+      assert.equal(runSdd(root, ['next']).json.artifactLanguage, 'en');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('drives a complete Standard Track workflow via CLI subprocesses including Git scope warning and --back-to', () => {
     const root = mkdtempSync(join(tmpdir(), 'sdd-cli-e2e-'));
     try {
@@ -87,6 +134,8 @@ verifyCmd: node -e "process.exit(0)"
 # Task T01 (Covers REQ-01, REQ-02)`,
         'utf8'
       );
+      writeFileSync(join(root, '.sdd', 'changes', 'feat-export', '01-explore-and-req.md'),
+        '# Requirements\n- **[REQ-01]**: Export users\n- **[REQ-02]**: Empty result\n', 'utf8');
 
       // 7. sdd check in decompose -> syncs T01 frontmatter
       const checkDecomp = runSdd(root, ['check']);

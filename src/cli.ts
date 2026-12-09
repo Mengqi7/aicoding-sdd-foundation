@@ -12,6 +12,7 @@ import {
   VALID_STAGES,
   VALID_TRACKS,
   type ActionPacket,
+  type ArtifactLanguage,
   type CheckReport,
   type HostType,
   type StageName,
@@ -80,6 +81,10 @@ function formatActionPacketHuman(packet: ActionPacket, headerNote?: string): str
   }
   lines.push(
     `[SDD] Change: ${packet.changeId} | Track: ${packet.track} | Phase: ${packet.activePhase} | Stage: ${packet.stage} (${packet.approvalStatus})`
+  );
+  const { currentPhase, allRegistered } = packet.taskProgress;
+  lines.push(
+    `[Progress] 本期 ${currentPhase.done}/${currentPhase.registered} | 全部已登记 ${allRegistered.done}/${allRegistered.registered} | 产物语言 ${packet.artifactLanguage}`
   );
   if (packet.activeTask) {
     lines.push(
@@ -160,6 +165,10 @@ function runCli(): void {
 
       case 'init': {
         const projectName = getStringFlag(flags, 'project');
+        const language = getStringFlag(flags, 'lang');
+        if (flags.lang !== undefined && language !== 'zh-CN' && language !== 'en') {
+          throw new Error('INVALID_ARTIFACT_LANGUAGE: --lang must be zh-CN or en.');
+        }
         const trackRaw = getStringFlag(flags, 'track') as TrackType | undefined;
         if (trackRaw && !VALID_TRACKS.includes(trackRaw)) {
           throw new Error(`INVALID_TRACK: "${trackRaw}". Must be fast, standard, or epic.`);
@@ -176,6 +185,7 @@ function runCli(): void {
           projectName,
           defaultTrack: trackRaw,
           hosts,
+          artifactLanguage: language as ArtifactLanguage | undefined,
         });
 
         const initSummary = [
@@ -333,7 +343,7 @@ function runCli(): void {
       case '-h': {
         const helpText = `SDD Lightweight Harness CLI (aicoding-sdd-foundation)
 Usage:
-  sdd init [--project <name>] [--track <fast|standard|epic>] [--hosts <claude,codex,cursor,copilot>] [--json]
+  sdd init [--project <name>] [--track <fast|standard|epic>] [--lang <zh-CN|en>] [--hosts <claude,codex,cursor,copilot>] [--json]
   sdd start "<title>" [--id <change-id>] [--track <fast|standard|epic>] [--switch <change-id>] [--json]
   sdd next [--change <change-id>] [--json]
   sdd check [--run-verify] [--change <change-id>] [--json]

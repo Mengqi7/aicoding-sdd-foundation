@@ -12,6 +12,78 @@ import {
 } from '../src/core/checker.ts';
 
 describe('P1-T04: soft checker & Git scope radar', () => {
+  it('flags an untouched design template and accepts completed numbered sections in either language', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-chk-design-'));
+    try {
+      startOrSwitchChange(root, { title: 'Design', changeId: 'design' });
+      advanceWorkflow(root);
+      advanceWorkflow(root, { approve: true });
+      assert.equal(runSoftCheck(root).exitCode, 2);
+      const design = join(getChangeDir(root, 'design'), '02-design.md');
+      for (const headings of [
+        ['架构', '模块', '数据', '接口', '界面'],
+        ['Architecture', 'Modules', 'Data', 'API', 'UI'],
+      ]) {
+        writeFileSync(design, headings.map((heading, i) =>
+          `## ${i + 1}. ${heading}\n${['Use one server.', 'Add export module.', 'Store CSV bytes.', 'GET /export returns CSV.', 'N/A: API only.'][i]}\n`
+        ).join('\n'), 'utf8');
+        assert.equal(runSoftCheck(root).exitCode, 0);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not count a requirement mentioned only in the index or as a longer identifier', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-chk-rtm-'));
+    try {
+      startOrSwitchChange(root, { title: 'RTM', changeId: 'rtm' });
+      advanceWorkflow(root, { skipTo: 'decompose' });
+      const change = getChangeDir(root, 'rtm');
+      writeFileSync(join(change, '01-explore-and-req.md'), '- **[REQ-01]**: Export\n');
+      writeFileSync(join(change, '03-tasks.md'), '| REQ-01 | T01 |\n');
+      writeFileSync(join(change, 'tasks', 'T01.md'),
+        '---\nid: T01\nphase: 1\ntitle: Export\nwriteScope: [src/export.ts]\nverifyCmd: npm test\n---\nCovers: REQ-010\n');
+      assert.equal(runSoftCheck(root).exitCode, 2);
+      assert.ok(runSoftCheck(root).report.issues.some((issue) => issue.code === 'UNCOVERED_REQUIREMENT'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('allows an Epic requirement to be explicitly deferred only to a later phase', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-chk-epic-'));
+    try {
+      startOrSwitchChange(root, { title: 'Epic RTM', changeId: 'epic-rtm', track: 'epic' });
+      advanceWorkflow(root, { skipTo: 'decompose' });
+      const change = getChangeDir(root, 'epic-rtm');
+      writeFileSync(join(change, '01-explore-and-req.md'), '- **[REQ-01]**: Export\n- **[REQ-02]**: Browsable export\n');
+      writeFileSync(join(change, 'tasks', 'T01.md'),
+        '---\nid: T01\nphase: 1\ntitle: Export\nwriteScope: [src/export.ts]\nverifyCmd: npm test\n---\nCovers: REQ-01\n');
+      const index = join(change, '03-tasks.md');
+      for (const [target, expected] of [['DEFERRED: Phase 1', 2], ['DEFERRED: Phase 2', 0]]) {
+        writeFileSync(index, `## 1. Phases\n- Implement the export in Phase 1.\n## 2. RTM\n| REQ-01 | T01 | API test |\n| REQ-02 | ${target} | Browser test |\n`);
+        assert.equal(runSoftCheck(root).exitCode, expected);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports scope checking as unavailable outside Git', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sdd-chk-no-git-'));
+    try {
+      startOrSwitchChange(root, { title: 'No Git', track: 'fast' });
+      advanceWorkflow(root);
+      advanceWorkflow(root, { approve: true });
+      const check = runSoftCheck(root);
+      assert.equal(check.exitCode, 2);
+      assert.ok(check.report.issues.some((issue) => issue.code === 'GIT_SCOPE_UNAVAILABLE'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('exempts .sdd and host rule files and matches POSIX/Windows writeScope prefixes (Rules 6.2 & 6.3)', () => {
     assert.equal(isExemptSystemFile('.sdd/changes/feat/state.json'), true);
     assert.equal(isExemptSystemFile('AGENTS.md'), true);
@@ -40,6 +112,8 @@ describe('P1-T04: soft checker & Git scope radar', () => {
       advanceWorkflow(root, { approve: true }); // decompose
 
       const changeDir = getChangeDir(root, 'feat-scope');
+      writeFileSync(join(changeDir, '01-explore-and-req.md'), '- **[REQ-01]**: DTO\n- **[REQ-02]**: Service\n');
+      writeFileSync(join(changeDir, '03-tasks.md'), '## 1. Plan\nImplement DTO, then service.\n## 2. RTM\n| REQ-01 | T01 |\n| REQ-02 | T02 |\n');
       writeFileSync(
         join(changeDir, 'tasks', 'T01-dto.md'),
         `---

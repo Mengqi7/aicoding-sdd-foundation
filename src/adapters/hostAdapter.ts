@@ -105,6 +105,10 @@ const PUBLIC_SDD_SKILLS: PublicSkillDef[] = [
  * encapsulated inside the CLI package.
  */
 export function installGlobalSkills(customHomeDir?: string): GlobalInstallResult {
+  // Self-contained distributions must not register or overwrite user-global skills.
+  if (process.env.SDD_SKIP_GLOBAL_SKILLS === '1') {
+    return { globalSkillDirs: [], installedSkillNames: [] };
+  }
   const home = customHomeDir ?? homedir();
   const globalSkillDirs: string[] = [];
 

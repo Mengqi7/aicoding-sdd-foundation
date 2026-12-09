@@ -5,10 +5,33 @@
  *              Zone 2 (MANUAL/AI NOTES): preserves Key Decisions, Dead-ends, and Handoff notes across compactions.
  */
 
-import type { ChangeState } from './schema.ts';
+import type { ArtifactLanguage, ChangeState } from './schema.ts';
 
-export const GENERATED_START = '<!-- GENERATED START: 由 sdd CLI 自动刷新，请勿手改此区块 -->';
+export const GENERATED_START = '<!-- GENERATED START -->';
 export const GENERATED_END = '<!-- GENERATED END -->';
+
+const DIGEST_COPY = {
+  en: {
+    title: 'Context Digest', change: 'Change', track: 'Track', phase: 'Phase',
+    stage: 'Current Stage', approved: 'Approved Specs', progress: 'Completed Tasks',
+    scope: 'Active Write Scope', task: 'Task', none: '(none)', pending: '(none yet)',
+    sections: ['## 1. Key Decisions', '## 2. Dead-ends', '## 3. Open Notes / Next Handoff'],
+  },
+  'zh-CN': {
+    title: '上下文摘要', change: '变更', track: '轨道', phase: '分期',
+    stage: '当前阶段', approved: '已批准产物', progress: '已完成任务',
+    scope: '当前写入范围', task: '任务', none: '（无）', pending: '（暂无记录）',
+    sections: ['## 1. 关键决策', '## 2. 已排除的死路', '## 3. 交接备注'],
+  },
+};
+
+export function getTaskProgress(state: ChangeState) {
+  const phaseTasks = state.tasks.filter((task) => task.phase === state.activePhase);
+  return {
+    currentPhase: { done: phaseTasks.filter((task) => task.status === 'done').length, registered: phaseTasks.length },
+    allRegistered: { done: state.tasks.filter((task) => task.status === 'done').length, registered: state.tasks.length },
+  };
+}
 
 export interface NoteAppendInput {
   decision?: string;
@@ -19,10 +42,12 @@ export interface NoteAppendInput {
 /**
  * Generates the top GENERATED block from the current ChangeState.
  */
-export function renderGeneratedBlock(state: ChangeState): string {
-  const activeTask = state.tasks.find((t) => t.id === state.activeTaskId) ?? null;
+export function renderGeneratedBlock(state: ChangeState, language: ArtifactLanguage = 'en'): string {
+  const copy = DIGEST_COPY[language];
+  const activeTask = state.stage === 'implement'
+    ? state.tasks.find((t) => t.id === state.activeTaskId)
+    : undefined;
   const totalTasks = state.tasks.length;
-  const activeIndex = activeTask ? state.tasks.findIndex((t) => t.id === activeTask.id) + 1 : 0;
 
   let stageDesc: string = state.stage;
   if (state.stage === 'implement' && activeTask) {
@@ -32,7 +57,7 @@ export function renderGeneratedBlock(state: ChangeState): string {
         : activeTask.subSteps.test !== 'done'
           ? 'test'
           : 'review';
-    stageDesc = `implement (Task ${activeTask.id}/${totalTasks || '?'}: ${activeTask.title} [${activeSubStep}])`;
+    stageDesc = `implement (${copy.task} ${activeTask.id}/${totalTasks || '?'}: ${activeTask.title} [${activeSubStep}])`;
   } else if (state.approvalStatus === 'waiting_human_approval') {
     stageDesc = `${state.stage} [WAITING_HUMAN_APPROVAL]`;
   }
@@ -44,21 +69,19 @@ export function renderGeneratedBlock(state: ChangeState): string {
     }
   }
 
-  const completedTasks = state.tasks
-    .filter((t) => t.status === 'done')
-    .map((t) => `${t.id} (${t.title})`);
+  const { currentPhase, allRegistered } = getTaskProgress(state);
 
   const activeScope = activeTask
     ? activeTask.writeScope.map((p) => `\`${p}\``).join(', ')
-    : '(none)';
+    : copy.none;
 
   return [
     GENERATED_START,
-    `- **Change**: \`${state.changeId}\` (${state.title})`,
-    `- **Track**: ${state.track} | **Phase**: ${state.activePhase} | **Current Stage**: ${stageDesc}`,
-    `- **Approved Specs**: ${approvedSpecs.length > 0 ? approvedSpecs.join(', ') : '(none yet)'}`,
-    `- **Completed Tasks (${completedTasks.length}/${totalTasks})**: ${completedTasks.length > 0 ? completedTasks.join(', ') : '(none yet)'}`,
-    `- **Active Task Index**: ${activeIndex > 0 ? `${activeIndex}/${totalTasks}` : 'N/A'} | **Active Write Scope**: ${activeScope}`,
+    `- **${copy.change}**: \`${state.changeId}\` (${state.title})`,
+    `- **${copy.track}**: ${state.track} | **${copy.phase}**: ${state.activePhase} | **${copy.stage}**: ${stageDesc}`,
+    `- **${copy.approved}**: ${approvedSpecs.length > 0 ? approvedSpecs.join(', ') : copy.pending}`,
+    `- **${copy.progress}**: ${language === 'zh-CN' ? '本期' : 'Current phase'} ${currentPhase.done}/${currentPhase.registered} | ${language === 'zh-CN' ? '全部已登记' : 'All registered'} ${allRegistered.done}/${allRegistered.registered}`,
+    `- **${copy.scope}**: ${activeScope}`,
     GENERATED_END,
   ].join('\n');
 }
@@ -66,20 +89,13 @@ export function renderGeneratedBlock(state: ChangeState): string {
 /**
  * Creates a fresh `context-digest.md` document for a newly created change.
  */
-export function createInitialDigest(state: ChangeState): string {
+export function createInitialDigest(state: ChangeState, language: ArtifactLanguage = 'en'): string {
+  const copy = DIGEST_COPY[language];
   return [
-    `# Context Digest: ${state.changeId}`,
-    renderGeneratedBlock(state),
+    `# ${copy.title}: ${state.changeId}`,
+    renderGeneratedBlock(state, language),
     '',
-    '## 1. Key Decisions（已拍板的核心决策，后续任务必须遵守）',
-    '- (暂无记录)',
-    '',
-    '## 2. Dead-ends（已排除的死路 —— 严禁重走！）',
-    '- (暂无记录)',
-    '',
-    '## 3. Open Notes / Next Handoff（当前交接备注）',
-    '- (暂无记录)',
-    '',
+    ...copy.sections.flatMap((section) => [section, `- ${copy.pending}`, '']),
   ].join('\n');
 }
 
@@ -90,12 +106,16 @@ export function createInitialDigest(state: ChangeState): string {
 export function updateDigestContent(
   existingContent: string,
   state: ChangeState,
-  notes?: NoteAppendInput
+  notes?: NoteAppendInput,
+  language: ArtifactLanguage = 'en'
 ): string {
-  let content = existingContent ? existingContent.replace(/\r\n/g, '\n') : createInitialDigest(state);
+  const existingLanguage = /^# 上下文摘要:/m.test(existingContent) ? 'zh-CN'
+    : /^# Context Digest:/m.test(existingContent) ? 'en' : language;
+  const copy = DIGEST_COPY[existingLanguage];
+  let content = existingContent ? existingContent.replace(/\r\n/g, '\n') : createInitialDigest(state, existingLanguage);
 
-  const newGenerated = renderGeneratedBlock(state);
-  const startIdx = content.indexOf(GENERATED_START);
+  const newGenerated = renderGeneratedBlock(state, existingLanguage);
+  const startIdx = content.search(/^<!-- GENERATED START(?::[^\n]*)? -->$/m);
   const endIdx = content.indexOf(GENERATED_END);
 
   if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
@@ -104,27 +124,27 @@ export function updateDigestContent(
       newGenerated +
       content.slice(endIdx + GENERATED_END.length);
   } else {
-    content = `# Context Digest: ${state.changeId}\n${newGenerated}\n\n` + content;
+    content = `# ${copy.title}: ${state.changeId}\n${newGenerated}\n\n` + content;
   }
 
   if (notes?.decision?.trim()) {
     content = appendBulletToSection(
       content,
-      '## 1. Key Decisions',
+      copy.sections[0],
       notes.decision.trim()
     );
   }
   if (notes?.deadEnd?.trim()) {
     content = appendBulletToSection(
       content,
-      '## 2. Dead-ends',
+      copy.sections[1],
       notes.deadEnd.trim()
     );
   }
   if (notes?.handoff?.trim()) {
     content = appendBulletToSection(
       content,
-      '## 3. Open Notes / Next Handoff',
+      copy.sections[2],
       notes.handoff.trim()
     );
   }
@@ -154,9 +174,9 @@ function appendBulletToSection(
     }
   }
 
-  // Remove placeholder `- (暂无记录)` if present in this section
+  const placeholders = ['- (暂无记录)', ...Object.values(DIGEST_COPY).map((copy) => `- ${copy.pending}`)];
   for (let i = headerIdx + 1; i < nextHeaderIdx; i++) {
-    if (lines[i].trim() === '- (暂无记录)') {
+    if (placeholders.includes(lines[i].trim())) {
       lines.splice(i, 1);
       nextHeaderIdx--;
       break;

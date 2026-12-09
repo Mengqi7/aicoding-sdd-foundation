@@ -12,13 +12,16 @@ import {
   normalizeRelPath,
   VALID_STAGES,
   type ActionPacket,
+  type ArtifactLanguage,
   type ChangeState,
   type StageName,
   type SubStepName,
   type TaskStateItem,
 } from './schema.ts';
 import { scanAndSyncTaskCards } from './frontmatter.ts';
+import { getTaskProgress } from './digest.ts';
 import {
+  getArtifactLanguage,
   getChangeDir,
   readChangeState,
   renderDesignTemplate,
@@ -77,6 +80,10 @@ export function getActiveSubStep(task: TaskStateItem): SubStepName {
   return 'review';
 }
 
+function isPendingInPhase(task: TaskStateItem, phase: number): boolean {
+  return task.phase === phase && task.status !== 'done' && task.status !== 'skipped';
+}
+
 /**
  * Computes the progressive `ActionPacket` for `sdd next` without mutating files.
  */
@@ -87,11 +94,12 @@ export function computeActionPacket(
   const changePrefix = normalizeRelPath(`.sdd/changes/${state.changeId}`);
   const digestRel = `${changePrefix}/context-digest.md`;
   const projectContextRel = '.sdd/project-context.md';
+  const artifactLanguage = getArtifactLanguage(projectRoot);
 
   const activeTaskItem =
     state.stage === 'implement'
-      ? (state.tasks.find((t) => t.id === state.activeTaskId) ??
-        state.tasks.find((t) => t.status !== 'done' && t.status !== 'skipped') ??
+      ? (state.tasks.find((t) => t.id === state.activeTaskId && isPendingInPhase(t, state.activePhase)) ??
+        state.tasks.find((t) => isPendingInPhase(t, state.activePhase)) ??
         null)
       : null;
 
@@ -110,7 +118,7 @@ export function computeActionPacket(
       ];
       if (state.approvalStatus === 'waiting_human_approval') {
         humanCheckpointPrompt =
-          '请向用户展示《阶段决策确认卡 1：存量影响面、需求澄清决策与推荐轨道》，待用户确认后运行 `npx sdd advance --approve`。';
+          '请向用户展示《阶段决策确认卡 1：存量影响面、已确认决定、待确认建议与推荐轨道》，待用户明确确认后运行 `npx sdd advance --approve`。';
         instruction = `当前处于 [explore_clarify] 人工确认门。${humanCheckpointPrompt}`;
       } else {
         instruction =
@@ -129,7 +137,7 @@ export function computeActionPacket(
       ];
       if (state.approvalStatus === 'waiting_human_approval') {
         humanCheckpointPrompt =
-          '请向用户展示《阶段决策确认卡 2：架构选型、模块变更表、API/数据契约与UI状态矩阵摘要》，待用户确认后运行 `npx sdd advance --approve`。';
+          '请向用户展示《阶段决策确认卡 2：架构选型、接口契约与 UI 摘要》，同时附上可预览原型或注明不提供原因。待用户确认后运行 `npx sdd advance --approve`。';
         instruction = `当前处于 [design] 人工确认门。${humanCheckpointPrompt}`;
       } else {
         instruction =
@@ -161,7 +169,7 @@ export function computeActionPacket(
       if (!activeTaskItem) {
         activeSkillNames = ['sdd-sandbox-verify'];
         requiredContextFiles = [digestRel];
-        instruction = '所有任务卡均已完成，请运行 `npx sdd advance` 进入 `verify` 阶段。';
+        instruction = `本期（第 ${state.activePhase} 期）没有待执行卡，请运行 \`npx sdd advance\` 进入本期验收。`;
         break;
       }
 
@@ -206,11 +214,11 @@ export function computeActionPacket(
       ];
       if (state.approvalStatus === 'waiting_human_approval') {
         humanCheckpointPrompt =
-          '请向用户展示《阶段决策确认卡 4：全量测试与本地沙箱真实环境探测报告》，待用户最终验收确认后运行 `npx sdd advance --approve` 进入归档。';
-        instruction = `当前处于 [verify] 最终验收确认门。${humanCheckpointPrompt}`;
+          `请向用户展示《阶段决策确认卡 4：第 ${state.activePhase} 期验收》，分别说明本期结论、整体交付状态及尚未验证的需求。待用户验收后运行 \`npx sdd advance --approve\` 进入归档。`;
+        instruction = `当前处于 [verify] 本期验收确认门。${humanCheckpointPrompt}`;
       } else {
         instruction =
-          '请读取 `sdd-sandbox-verify` Skill，执行全量测试并在本地真实沙箱环境中拉起验证，将实测输出写入 `04-verify-report.md`，完成后运行 `npx sdd advance` 请求人工最终验收。';
+          '请读取 `sdd-sandbox-verify` Skill，执行本期与已交付功能的回归及真实运行探测，记录本期验收与整体交付状态，完成后运行 `npx sdd advance`。';
       }
       break;
     }
@@ -230,7 +238,13 @@ export function computeActionPacket(
     case 'archived': {
       activeSkillNames = [];
       requiredContextFiles = [`${changePrefix}/05-summary.md`];
-      instruction = `变更 [${state.changeId}] 已圆满归档完成。如需开启新需求，请运行 \`npx sdd start "<新需求标题>"\`。`;
+      if (state.tasks.some((task) => task.phase > state.activePhase && isPendingInPhase(task, task.phase))) {
+        instruction = `第 ${state.activePhase} 期已归档，仍有后续任务，尚未整体完成。经用户确认后运行 \`sdd advance --next-phase\`。`;
+      } else if (state.track === 'epic') {
+        instruction = `第 ${state.activePhase} 期已归档；根据分期计划和验收证据判断整体验收结论。如有后续期，经用户确认运行 \`sdd advance --next-phase\`。`;
+      } else {
+        instruction = `变更 [${state.changeId}] 已归档。如需开启新需求，请运行 \`npx sdd start "<新需求标题>"\`。`;
+      }
       break;
     }
   }
@@ -238,10 +252,13 @@ export function computeActionPacket(
   const activeSkillPaths = activeSkillNames.map((name) =>
     resolveSkillRelPath(projectRoot, name)
   );
-  const activeSkillProtocol =
+  const protocol =
     state.approvalStatus === 'waiting_human_approval'
       ? undefined
       : loadBundledSkillProtocols(projectRoot, activeSkillNames) || undefined;
+  const artifactGuidance = artifactLanguage === 'zh-CN'
+    ? '本项目产物采用简体中文。模板与示例发生冲突时，按现有模板的编号、中文标题与正文风格写作；保留文件名、需求编号、任务编号、Frontmatter 键和命令原样。'
+    : 'Write project artifacts in English. Match template section numbering; preserve filenames, requirement/task IDs, frontmatter keys, and commands.';
 
   return {
     ok: true,
@@ -250,6 +267,8 @@ export function computeActionPacket(
     stage: state.stage,
     approvalStatus: state.approvalStatus,
     activePhase: state.activePhase,
+    artifactLanguage,
+    taskProgress: getTaskProgress(state),
     activeTask: activeTaskItem
       ? {
           id: activeTaskItem.id,
@@ -260,7 +279,7 @@ export function computeActionPacket(
         }
       : null,
     activeSkillPaths,
-    activeSkillProtocol,
+    activeSkillProtocol: protocol ? `${artifactGuidance}\n\n${protocol}` : undefined,
     requiredContextFiles,
     instruction,
     humanCheckpointPrompt,
@@ -299,16 +318,36 @@ export function advanceWorkflow(
   const fromStage = state.stage;
   const nowIso = options.nowIso ?? new Date().toISOString();
   const changeDir = getChangeDir(projectRoot, state.changeId);
+  const language = getArtifactLanguage(projectRoot);
+  const attention = (message: string): AdvanceResult => ({
+    ok: false,
+    exitCode: 2,
+    fromStage,
+    toStage: fromStage,
+    approvalStatus: state.approvalStatus,
+    activeTaskId: state.activeTaskId,
+    message,
+    packet: computeActionPacket(projectRoot, state),
+  });
 
   // 0. Handle Epic Track rolling phase progression (`--next-phase`)
   if (options.nextPhase) {
+    if (state.stage !== 'archived' || state.stages.verify.status !== 'done' ||
+        !state.tasks.some((task) => task.phase === state.activePhase && task.status === 'done') ||
+        state.tasks.some((task) => isPendingInPhase(task, state.activePhase))) {
+      return attention('请先完成本期任务与人工验收并归档，再使用 `sdd advance --next-phase`。');
+    }
     const prevPhase = state.activePhase;
     state.activePhase = prevPhase + 1;
+    state.track = 'epic';
     state.stage = 'decompose';
     state.approvalStatus = 'working';
     state.activeTaskId = null;
-    state.stages.decompose.status = 'doing';
-    ensureStageArtifactExists(changeDir, state.title, 'decompose');
+    state.stages.decompose = { ...state.stages.decompose, status: 'doing', approvedAt: undefined };
+    state.stages.implement = { status: 'todo' };
+    state.stages.verify = { ...state.stages.verify, status: 'todo', approvedAt: undefined };
+    state.stages.archive = { ...state.stages.archive, status: 'todo', approvedAt: undefined };
+    ensureStageArtifactExists(changeDir, state.title, 'decompose', language);
     const reasonText =
       options.reason?.trim() ||
       `Completed Phase ${prevPhase}, rolling into Phase ${state.activePhase} decomposition`;
@@ -339,7 +378,7 @@ export function advanceWorkflow(
     if (options.backTo !== 'archived') {
       state.stages[options.backTo].status = 'doing';
     }
-    ensureStageArtifactExists(changeDir, state.title, options.backTo);
+    ensureStageArtifactExists(changeDir, state.title, options.backTo, language);
     writeChangeState(projectRoot, state, {
       handoff: `[Rollback ${fromStage} -> ${options.backTo}] ${reasonText}`,
     });
@@ -370,9 +409,9 @@ export function advanceWorkflow(
     if (options.skipTo !== 'archived') {
       state.stages[options.skipTo].status = 'doing';
     }
-    ensureStageArtifactExists(changeDir, state.title, options.skipTo);
+    ensureStageArtifactExists(changeDir, state.title, options.skipTo, language);
     if (options.skipTo === 'implement') {
-      activateTasksForImplement(changeDir, state);
+      activateTasksForImplement(changeDir, state, language);
     }
     writeChangeState(projectRoot, state, {
       decision: `[Skip ${fromStage} -> ${options.skipTo}] ${reasonText}`,
@@ -397,6 +436,9 @@ export function advanceWorkflow(
     state.stage === 'decompose' ||
     state.stage === 'verify'
   ) {
+    if (options.approve && state.approvalStatus !== 'waiting_human_approval') {
+      return attention('当前阶段尚未开启确认门。请先运行 `sdd advance`，向用户展示确认卡。');
+    }
     // If in decompose, always sync task cards from tasks/*.md first
     if (state.stage === 'decompose') {
       const synced = scanAndSyncTaskCards(changeDir, state.tasks);
@@ -405,6 +447,12 @@ export function advanceWorkflow(
         throw new Error(`INVALID_TASK_CARDS: ${errMsg}`);
       }
       state.tasks = synced.tasks;
+      if (!state.tasks.some((task) => isPendingInPhase(task, state.activePhase))) {
+        return attention(`第 ${state.activePhase} 期没有待执行任务卡，请先补齐或显式跳步。`);
+      }
+      if (state.track === 'standard' && state.tasks.some((task) => task.phase > 1)) {
+        state.track = 'epic';
+      }
     }
 
     if (!options.approve) {
@@ -418,7 +466,7 @@ export function advanceWorkflow(
         toStage: state.stage,
         approvalStatus: state.approvalStatus,
         activeTaskId: state.activeTaskId,
-        message: `阶段 [${state.stage}] 产物已就绪，已进入 waiting_human_approval。请向用户展示确认卡，用户确认后运行 \`sdd advance --approve\`。`,
+        message: `阶段 [${state.stage}] 已进入 waiting_human_approval。请展示确认卡和检查结果，用户确认后运行 \`sdd advance --approve\`。`,
         packet,
       };
     }
@@ -435,25 +483,20 @@ export function advanceWorkflow(
         state.stage = 'implement';
         state.approvalStatus = 'approved';
         state.stages.implement.status = 'doing';
-        activateTasksForImplement(changeDir, state);
+        activateTasksForImplement(changeDir, state, language);
       } else {
         state.stage = 'design';
         state.approvalStatus = 'working';
         state.stages.design.status = 'doing';
-        ensureStageArtifactExists(changeDir, state.title, 'design');
+        ensureStageArtifactExists(changeDir, state.title, 'design', language);
       }
     } else if (state.stage === 'design') {
       state.stage = 'decompose';
       state.approvalStatus = 'working';
       state.stages.decompose.status = 'doing';
-      ensureStageArtifactExists(changeDir, state.title, 'decompose');
+      ensureStageArtifactExists(changeDir, state.title, 'decompose', language);
     } else if (state.stage === 'decompose') {
-      activateTasksForImplement(changeDir, state);
-      if (state.tasks.length === 0) {
-        throw new Error(
-          'EMPTY_TASKS: Cannot enter implement stage with 0 task cards in tasks/*.md.'
-        );
-      }
+      activateTasksForImplement(changeDir, state, language);
       state.stage = 'implement';
       state.approvalStatus = 'approved';
       state.stages.implement.status = 'doing';
@@ -461,7 +504,7 @@ export function advanceWorkflow(
       state.stage = 'archive';
       state.approvalStatus = 'working';
       state.stages.archive.status = 'doing';
-      ensureStageArtifactExists(changeDir, state.title, 'archive');
+      ensureStageArtifactExists(changeDir, state.title, 'archive', language);
     }
 
     writeChangeState(projectRoot, state);
@@ -482,13 +525,16 @@ export function advanceWorkflow(
   if (state.stage === 'implement') {
     // Re-sync in case task card frontmatter writeScope was updated
     const synced = scanAndSyncTaskCards(changeDir, state.tasks);
+    if (synced.errors.length > 0) {
+      return attention(`任务卡未通过同步：${synced.errors.map((error) => `${error.file}: ${error.message}`).join('; ')}`);
+    }
     if (synced.tasks.length > 0) {
       state.tasks = synced.tasks;
     }
 
     const activeTask =
-      state.tasks.find((t) => t.id === state.activeTaskId) ??
-      state.tasks.find((t) => t.status !== 'done' && t.status !== 'skipped') ??
+      state.tasks.find((t) => t.id === state.activeTaskId && isPendingInPhase(t, state.activePhase)) ??
+      state.tasks.find((t) => isPendingInPhase(t, state.activePhase)) ??
       null;
 
     if (!activeTask) {
@@ -497,7 +543,7 @@ export function advanceWorkflow(
       state.approvalStatus = 'working';
       state.activeTaskId = null;
       state.stages.verify.status = 'doing';
-      ensureStageArtifactExists(changeDir, state.title, 'verify');
+      ensureStageArtifactExists(changeDir, state.title, 'verify', language);
       writeChangeState(projectRoot, state);
       const packet = computeActionPacket(projectRoot, state);
       return {
@@ -507,7 +553,7 @@ export function advanceWorkflow(
         toStage: state.stage,
         approvalStatus: state.approvalStatus,
         activeTaskId: null,
-        message: '所有任务卡已完成，进入 [verify (本地沙箱验证)] 阶段。',
+        message: `第 ${state.activePhase} 期没有待执行任务卡，进入本期本地验收。`,
         packet,
       };
     }
@@ -530,13 +576,12 @@ export function advanceWorkflow(
       activeTask.subSteps.review = 'done';
       activeTask.status = 'done';
       const nextTask =
-        state.tasks.find((t) => t.status !== 'done' && t.status !== 'skipped') ?? null;
+        state.tasks.find((t) => isPendingInPhase(t, state.activePhase)) ?? null;
 
       if (nextTask) {
         nextTask.status = 'doing';
         nextTask.subSteps.code = 'doing';
         state.activeTaskId = nextTask.id;
-        state.activePhase = nextTask.phase;
         stepMsg = `任务卡 [${activeTask.id}] 全部完成！已自动激活下一张任务卡 [${nextTask.id}: ${nextTask.title}]。`;
       } else {
         state.stages.implement.status = 'done';
@@ -544,8 +589,8 @@ export function advanceWorkflow(
         state.approvalStatus = 'working';
         state.activeTaskId = null;
         state.stages.verify.status = 'doing';
-        ensureStageArtifactExists(changeDir, state.title, 'verify');
-        stepMsg = `任务卡 [${activeTask.id}] 完成！全部 ${state.tasks.length} 张任务卡均已清零，进入 [verify (本地沙箱验证)] 阶段。`;
+        ensureStageArtifactExists(changeDir, state.title, 'verify', language);
+        stepMsg = `任务卡 [${activeTask.id}] 完成。第 ${state.activePhase} 期已无待执行卡，进入本期本地验收。`;
       }
     }
 
@@ -579,7 +624,7 @@ export function advanceWorkflow(
       toStage: 'archived',
       approvalStatus: state.approvalStatus,
       activeTaskId: null,
-      message: `变更 [${state.changeId}] 已完成归档！`,
+      message: `变更 [${state.changeId}] 第 ${state.activePhase} 期已归档。`,
       packet,
     };
   }
@@ -604,20 +649,21 @@ export function advanceWorkflow(
 function ensureStageArtifactExists(
   changeDir: string,
   title: string,
-  stage: StageName
+  stage: StageName,
+  language: ArtifactLanguage
 ): void {
   if (stage === 'design') {
     const p = join(changeDir, '02-design.md');
-    if (!existsSync(p)) writeFileSync(p, renderDesignTemplate(title), 'utf8');
+    if (!existsSync(p)) writeFileSync(p, renderDesignTemplate(title, language), 'utf8');
   } else if (stage === 'decompose') {
     const p = join(changeDir, '03-tasks.md');
-    if (!existsSync(p)) writeFileSync(p, renderTasksIndexTemplate(title), 'utf8');
+    if (!existsSync(p)) writeFileSync(p, renderTasksIndexTemplate(title, language), 'utf8');
   } else if (stage === 'verify') {
     const p = join(changeDir, '04-verify-report.md');
-    if (!existsSync(p)) writeFileSync(p, renderVerifyReportTemplate(title), 'utf8');
+    if (!existsSync(p)) writeFileSync(p, renderVerifyReportTemplate(title, language), 'utf8');
   } else if (stage === 'archive') {
     const p = join(changeDir, '05-summary.md');
-    if (!existsSync(p)) writeFileSync(p, renderSummaryTemplate(title), 'utf8');
+    if (!existsSync(p)) writeFileSync(p, renderSummaryTemplate(title, language), 'utf8');
   }
 }
 
@@ -625,14 +671,14 @@ function ensureStageArtifactExists(
  * Syncs tasks from `tasks/*.md`; if in Fast Track and no task card exists yet,
  * auto-synthesizes `tasks/T01-fast-track.md` (Rule 6.1).
  */
-function activateTasksForImplement(changeDir: string, state: ChangeState): void {
+function activateTasksForImplement(changeDir: string, state: ChangeState, language: ArtifactLanguage): void {
   let synced = scanAndSyncTaskCards(changeDir, state.tasks);
   if (synced.tasks.length === 0 && state.track === 'fast') {
     const fastCardPath = join(changeDir, 'tasks', 'T01-fast-track.md');
     if (!existsSync(fastCardPath)) {
       writeFileSync(
         fastCardPath,
-        renderTaskCardTemplate('T01', state.title, ['src/', 'tests/'], 'npm test'),
+        renderTaskCardTemplate('T01', state.title, ['src/', 'tests/'], 'npm test', language),
         'utf8'
       );
     }
@@ -640,10 +686,11 @@ function activateTasksForImplement(changeDir: string, state: ChangeState): void 
   }
   state.tasks = synced.tasks;
   const firstPending =
-    state.tasks.find((t) => t.id === state.activeTaskId && t.status !== 'done') ??
-    state.tasks.find((t) => t.status !== 'done' && t.status !== 'skipped') ??
+    state.tasks.find((t) => t.id === state.activeTaskId && isPendingInPhase(t, state.activePhase)) ??
+    state.tasks.find((t) => isPendingInPhase(t, state.activePhase)) ??
     null;
 
+  state.activeTaskId = null;
   if (firstPending) {
     firstPending.status = 'doing';
     if (
@@ -654,6 +701,5 @@ function activateTasksForImplement(changeDir: string, state: ChangeState): void 
       firstPending.subSteps.code = 'doing';
     }
     state.activeTaskId = firstPending.id;
-    state.activePhase = firstPending.phase;
   }
 }

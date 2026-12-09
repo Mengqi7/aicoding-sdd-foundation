@@ -14,10 +14,13 @@
     "src",
     "skills",
     "templates",
-    "README.md"
+    "README.md",
+    "distribution",
+    "scripts/package-xlink.mjs"
   ],
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "sdd": "node ./bin/sdd.mjs"
+    "sdd": "node ./bin/sdd.mjs",
+    "package:xlink": "node scripts/package-xlink.mjs"
   }
 }
