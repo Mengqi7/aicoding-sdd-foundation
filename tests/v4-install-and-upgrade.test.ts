@@ -177,4 +177,61 @@ describe('Standalone C-Drive Runtime Home (~/.sdd), Clean Project Init & Git Pus
       rmSync(sandbox, { recursive: true, force: true });
     }
   });
+
+  it('auto-packages dist/ via .githooks/pre-commit on git commit and supports npm run ship --dry-run', () => {
+    // 1. Verify `scripts/ship.mjs --dry-run` works cleanly
+    const dry = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts', 'ship.mjs'), '--dry-run', '--patch', 'feat: test ship'],
+      { cwd: REPO_ROOT, encoding: 'utf8' }
+    );
+    assert.equal(dry.status, 0, dry.stderr);
+    const lines = dry.stdout.trim().split(/\r?\n/);
+    const payload = JSON.parse(lines[lines.length - 1]) as {
+      ok: boolean;
+      dryRun: boolean;
+      commitMessage: string;
+    };
+    assert.equal(payload.ok, true);
+    assert.equal(payload.dryRun, true);
+    assert.equal(payload.commitMessage, 'feat: test ship');
+
+    // 2. Verify `.githooks/pre-commit` automatically rebuilds and stages `dist/` inside a Git commit!
+    const hookRepo = mkdtempSync(join(tmpdir(), 'sdd-hook-test-'));
+    try {
+      for (const item of ['package.json', '.gitignore', '.githooks', 'bin', 'src', 'skills', 'templates', 'scripts']) {
+        cpSync(join(REPO_ROOT, item), join(hookRepo, item), { recursive: true });
+      }
+      execSync('git init -b main', { cwd: hookRepo, stdio: 'ignore' });
+      execSync('git config user.email "dev@example.com" && git config user.name "Dev"', {
+        cwd: hookRepo,
+        stdio: 'ignore',
+      });
+      // Activate `.githooks` via `setup-hooks.mjs`
+      assert.equal(
+        spawnSync(process.execPath, [join(hookRepo, 'scripts', 'setup-hooks.mjs')], { cwd: hookRepo }).status,
+        0
+      );
+      execSync('git add -A && git commit -m "initial"', { cwd: hookRepo, stdio: 'ignore' });
+
+      // Edit `package.json` version ONLY (without manually running `npm run build`!) and `git commit` ->
+      // `.githooks/pre-commit` MUST auto-rebuild `dist/generated/assets.js` with the new version and include it in the commit!
+      const pPath = join(hookRepo, 'package.json');
+      const pJson = JSON.parse(readFileSync(pPath, 'utf8'));
+      pJson.version = '4.9.9';
+      writeFileSync(pPath, JSON.stringify(pJson, null, 2) + '\n');
+      execSync('git add package.json && git commit -m "bump to 4.9.9 without manual build"', {
+        cwd: hookRepo,
+        stdio: 'ignore',
+      });
+
+      const committedAssetsJs = execSync('git show HEAD:dist/generated/assets.js', {
+        cwd: hookRepo,
+        encoding: 'utf8',
+      });
+      assert.match(committedAssetsJs, /4\.9\.9/);
+    } finally {
+      rmSync(hookRepo, { recursive: true, force: true });
+    }
+  });
 });

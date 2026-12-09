@@ -39,7 +39,9 @@
     "build": "node scripts/build.mjs",
     "build:binary": "node scripts/build-binary.mjs",
     "install:home": "node ./bin/sdd.mjs install",
+    "prepare": "node scripts/setup-hooks.mjs",
     "prepack": "node scripts/build.mjs",
+    "ship": "node scripts/ship.mjs",
     "test": "node scripts/build.mjs && node --experimental-strip-types --test tests/*.test.ts tests/governance/*.test.ts",
     "sdd": "node ./bin/sdd.mjs"
   }

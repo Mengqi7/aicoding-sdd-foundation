@@ -1,0 +1,15 @@
+#!/bin/sh
+# SDD Auto-Package Pre-Commit Hook:
+# Whenever source, skills, or templates change, automatically rebuilds
+# `src/generated/assets.ts` + `dist/` (0.3s) and stages them into the commit,
+# so even IDE GUI "Commit & Push" always pushes a freshly packaged plugin!
+
+set -e
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+if command -v node >/dev/null 2>&1 && [ -f "scripts/build.mjs" ]; then
+  node scripts/build.mjs >/dev/null
+  git add src/generated/assets.ts dist
+fi

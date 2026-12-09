@@ -88,6 +88,17 @@ sdd upgrade
 1. 从绑定的 Git 仓库 / 发布源拉取最新代码至 `C:\Users\<用户>\.sdd\runtime` 并 0.3s 极速自编译（或原子替换运行中的 `sdd.exe`）；
 2. 自动遍历 `~/.sdd/projects.json` 中已登记的所有本机业务项目，通过 `sdd-content-sha256` 指纹安全刷新全部项目的 `prompts` 与 `skills`（用户自己手改过的提示词文件 100% 原样保留！）。
 
+
+### 4. 插件作者日常更新与一键打包推送
+本仓库已内置 **Git 提交前自动打包钩子（`.githooks/pre-commit`）** 与 **一键发布脚本（`npm run ship`）**：
+- **方式 A（命令行一条龙：自动打包 `dist/` + 跑全量测试门禁 + 提交 + 推送 GitHub + 同步本机 `.sdd`）**：
+  ```bash
+  npm run ship -- "feat: 你的修改说明"
+  # 如需顺便自动升小版本号 (如 4.0.0 -> 4.0.1)：
+  npm run ship -- --patch "feat: 你的修改说明"
+  ```
+- **方式 B（直接在 IDE 图形界面点提交 & 推送）**：
+  首次克隆跑一次 `npm run prepare`（本机已激活）后，每次执行 `git commit` 时 `.githooks/pre-commit` 会自动在 0.3s 内重新编译 `src/generated/assets.ts` 与 `dist/` 并随本次 commit 一起打包入库推送！
 ---
 
 ## 五、 丝滑对话动作 + 工业级确定性护栏 CLI（v4.0）
