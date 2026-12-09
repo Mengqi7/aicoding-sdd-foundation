@@ -75,7 +75,7 @@ describe('v4.0 Post-Review Architecture & QA Hardening Regression Suite (All 12 
       // Empty parent directories (`.cursor/rules`, `.cursor`, `.agents/skills`, `.agents`) MUST also be cleanly pruned!
       assert.equal(existsSync(join(root, '.cursor')), false);
       assert.equal(existsSync(join(root, '.agents')), false);
-      runDistSdd(root, ['init']);
+      runDistSdd(root, ['init', '--portable-launcher']);
       const launcher = join(root, '.sdd', 'bin', 'sdd.mjs');
       const childRun = spawnSync(
         process.execPath,

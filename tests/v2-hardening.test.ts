@@ -277,7 +277,7 @@ export interface RoleDto { id: string; name: string; }
     const root = mkdtempSync(join(tmpdir(), 'sdd-v2-handoff-'));
     try {
       execSync('git init', { cwd: root, stdio: 'ignore' });
-      runSddCli(root, ['init']);
+      runSddCli(root, ['init', '--portable-launcher']);
       runSddCli(root, ['start', '跨会话接力测试', '--id', 'handoff-demo', '--track', 'fast']);
 
       // Verify .sdd/bin/sdd.mjs contains ZERO hardcoded Windows drive paths or plugin checkout paths

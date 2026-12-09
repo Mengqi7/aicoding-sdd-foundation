@@ -4,6 +4,14 @@
   "description": "Industrial Spec-Driven Development (SDD) plugin & guardrail engine for 21+ AI coding agents",
   "private": false,
   "type": "module",
+  "homepage": "https://github.com/Mengqi7/aicoding-sdd-foundation",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mengqi7/aicoding-sdd-foundation.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Mengqi7/aicoding-sdd-foundation/issues"
+  },
   "engines": {
     "node": ">=18.18.0"
   },
@@ -22,11 +30,15 @@
     "src",
     "skills",
     "templates",
+    "scripts/install.ps1",
+    "scripts/install.sh",
+    "scripts/build.mjs",
     "README.md"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:binary": "node scripts/build-binary.mjs",
+    "install:home": "node ./bin/sdd.mjs install",
     "prepack": "node scripts/build.mjs",
     "test": "node scripts/build.mjs && node --experimental-strip-types --test tests/*.test.ts tests/governance/*.test.ts",
     "sdd": "node ./bin/sdd.mjs"

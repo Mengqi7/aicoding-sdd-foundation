@@ -54,7 +54,43 @@ flowchart LR
 
 ---
 
-## 四、 丝滑对话动作 + 工业级确定性护栏 CLI（v4.0）
+## 四、 一键安装、项目零侵入接入与热更新（Quick Start）
+
+> **架构原则（对标并超越 OpenSpec）**：真正的插件运行代码统一常驻在系统用户目录 **`~/.sdd/`**（Windows 为 **`C:\Users\<用户名>\.sdd\bin`**，可通过 `SDD_HOME=C:\sdd` 自定义），**业务项目仓库内 100% 不落任何 `.mjs` / JS 运行代码**，只生成纯净的 `.sdd/` 规格目录与对应 IDE 的 `prompts` + `skills`！
+
+### 1. 一行命令安装到本机（`C:\Users\<用户>\.sdd\bin`）
+
+- **Windows (PowerShell)**：
+  ```powershell
+  irm https://raw.githubusercontent.com/Mengqi7/aicoding-sdd-foundation/main/scripts/install.ps1 | iex
+  ```
+  *(本地已克隆源码也可直接执行：`npm run install:home`；无 Node 环境且已发版 Release 二进制时设置 `$env:SDD_PREFER_BINARY="1"` 自动拉取零依赖 `sdd.exe`。)*
+
+- **macOS / Linux / WSL**：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Mengqi7/aicoding-sdd-foundation/main/scripts/install.sh | sh
+  ```
+
+- **想让你的 AI 编程助手自动帮你装？** 运行 `sdd setup-prompt` 获取开箱即用的安装提示词，直接粘贴给 Copilot / Claude / Cursor / OMP，AI 会自动完成安装、`sdd init` 与环境核验。
+### 2. 在任意业务项目（Python / Java / Go / 前端）中初始化
+```bash
+cd your-project
+sdd init --tools copilot    # GitHub Copilot: 自动生成 .sdd/ + .github/prompts/ + .github/skills/
+# 其他工具按需传: claude, cursor, omp, codex, codebuddy, trae, gemini, continue（支持逗号分隔）
+```
+
+### 3. 当你推送了最新插件代码后，如何一键更新？
+无需手动挨个目录覆盖文件，在任意终端直接敲**一条命令**：
+```bash
+sdd upgrade
+```
+`sdd upgrade` 会自动执行两步闭环：
+1. 从绑定的 Git 仓库 / 发布源拉取最新代码至 `C:\Users\<用户>\.sdd\runtime` 并 0.3s 极速自编译（或原子替换运行中的 `sdd.exe`）；
+2. 自动遍历 `~/.sdd/projects.json` 中已登记的所有本机业务项目，通过 `sdd-content-sha256` 指纹安全刷新全部项目的 `prompts` 与 `skills`（用户自己手改过的提示词文件 100% 原样保留！）。
+
+---
+
+## 五、 丝滑对话动作 + 工业级确定性护栏 CLI（v4.0）
 
 ### 1. 在任意 AI 编程助手中（默认 `core` 极简档位，原生适配 OMP、Claude、Codex、Cursor、Copilot、CodeBuddy、Trae、Cline、Gemini 等 21+ 工具）：
 ```text
@@ -66,10 +102,13 @@ flowchart LR
 ```
 *(注：Claude / CodeBuddy / Gemini / Lingma 亦支持 `/sdd:propose` 命名空间语法；OpenAI Codex 使用 `$sdd-propose`。)*
 
-### 2. 终端核心 CLI 命令一览（兼容 Node >=18/20 LTS 零依赖直跑，任意子目录自动向上寻根）：
+### 2. 终端核心 CLI 命令一览（任意子目录自动向上寻根）：
 ```bash
+sdd install [--from <git-url|dir>] [--prefer-binary]                           # 独立安装引擎至 ~/.sdd/bin（业务项目零运行代码）
+sdd upgrade [--from <git-url|dir>]                                             # 拉取最新插件代码并一键同步本机所有已接入业务项目
 sdd init [--tools <list|all>] [--profile core|full] [--dry-run] [--uninstall]  # 安全初始化与指纹对账（保留用户手改文件）
-sdd update [--tools <list>] [--dry-run] [--force]                              # 刷新工具技能与命令（自动识别并保留用户手改项）
+sdd update [--all] [--tools <list>] [--dry-run] [--force]                      # 刷新当前项目（或 --all 全部已知项目）技能与命令
+sdd setup-prompt [--git-url <url>]                                             # 生成粘贴即用的 AI 助手自动安装与初始化提示词
 sdd propose "<标题>" [--id <slug>] [--spec <domain>] [--finish]                # 一键创建提案骨架，--finish 进入蓝图审核门
 sdd status [--slice] [--graph]                                                 # 查看产物依赖图、激活卡片、作用域死路预警与设计切片
 sdd instructions [proposal|specs|design|tasks|apply]                           # 编译输出单步精准执行指令契约
@@ -80,16 +119,3 @@ sdd list [--specs] [--archived] / sdd show [id] [--ref <repoId>]               #
 sdd sync / sdd archive [--bulk]                                                # 四向合并增量规格，或执行预检式原子归档
 sdd note [--dead-end "..."] / sdd handoff / sdd doctor                         # 自动绑定作用域记录死路、导出跨会话恢复胶囊、健康诊断
 ```
-
-## xLink / xHermes 自包含适配包
-
-本仓库提供 `xlink-sdd` 入口技能和配套 CLI。它是兼容适配产物，不代表已经上架市场或通过赛事资格核验。
-
-```bash
-node scripts/package-xlink.mjs --out releases/my-new-release
-```
-输出目录必须不存在；将输出的 `xlink-sdd/` 目录压成单根 ZIP 后，对照市场要求上传。包内含入口 `SKILL.md`、`scripts/sdd.mjs`、运行代码与模板；无需 npm 全局安装。
-在业务项目 cwd 使用安装目录的绝对路径运行 `node "<技能安装目录>/scripts/sdd.mjs" next --json`。
-入口将关闭自动全局技能注册；现有普通 CLI 安装行为不变。
-详细说明见 `distribution/xlink-sdd/references/INSTALL.md`。
-已验证本地打包与 CLI 冒烟；图形界面导入、真实模型使用与市场元数据要求仍待核实。

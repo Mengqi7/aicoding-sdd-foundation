@@ -7,7 +7,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDist } from './build.mjs';
@@ -42,13 +43,16 @@ if (probeBun.error || probeBun.status !== 0) {
 const distInfo = buildDist();
 mkdirSync(OUT_DIR, { recursive: true });
 
+const checksumLines = [];
+
 for (const key of selectedKeys) {
   const target = TARGET_MAP[key];
   if (!target) {
     console.error(`UNKNOWN_BINARY_TARGET: "${key}". Valid targets: ${Object.keys(TARGET_MAP).join(', ')}`);
     process.exit(1);
   }
-  const outFile = join(OUT_DIR, `sdd-${key}${target.ext}`);
+  const assetName = `sdd-${key}${target.ext}`;
+  const outFile = join(OUT_DIR, assetName);
   const compileArgs = [
     'build',
     '--compile',
@@ -61,6 +65,19 @@ for (const key of selectedKeys) {
   if (res.status !== 0) {
     process.exit(res.status ?? 1);
   }
+  const sha256 = createHash('sha256').update(readFileSync(outFile)).digest('hex').toUpperCase();
+  checksumLines.push(`${sha256}  ${assetName}`);
 }
 
-console.log(JSON.stringify({ ok: true, version: distInfo.version, targets: selectedKeys, outDir: OUT_DIR }));
+const sumsPath = join(OUT_DIR, 'SHA256SUMS');
+writeFileSync(sumsPath, `${checksumLines.join('\n')}\n`, 'utf8');
+
+console.log(
+  JSON.stringify({
+    ok: true,
+    version: distInfo.version,
+    targets: selectedKeys,
+    sumsPath,
+    outDir: OUT_DIR,
+  })
+);

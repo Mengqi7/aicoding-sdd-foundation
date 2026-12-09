@@ -32,6 +32,7 @@ import {
   type SddProjectConfig,
   type TrackType,
 } from './schema.ts';
+import { forgetKnownProject, rememberKnownProject } from './runtimeHome.ts';
 import { writeTextFileAtomic } from './fileView.ts';
 import {
   ensureSddGitignore,
@@ -398,6 +399,8 @@ export function initWorkspace(
     dryRun?: boolean;
     force?: boolean;
     uninstall?: boolean;
+    portableLauncher?: boolean;
+    customHome?: string;
   } = {}
 ): { config: SddProjectConfig; createdNew: boolean; hostAdapt: HostAdaptResult } {
   const configPath = getConfigPath(projectRoot);
@@ -447,6 +450,7 @@ export function initWorkspace(
     dryRun: options.dryRun,
     force: options.force,
     uninstall: options.uninstall,
+    portableLauncher: options.portableLauncher,
   };
 
   const effectiveHosts =
@@ -469,6 +473,7 @@ export function initWorkspace(
     config.aiTools = [];
     config.hosts = [];
     writeProjectConfig(projectRoot, config);
+    forgetKnownProject(projectRoot, options.customHome);
   } else if (!options.dryRun && !options.uninstall) {
     if (hostAdapt.configuredTools.length > 0 || options.tools === 'none') {
       config.aiTools = hostAdapt.configuredTools;
@@ -482,8 +487,8 @@ export function initWorkspace(
         renderDefaultProjectContext(config.projectName, config.artifactLanguage)
       );
     }
+    rememberKnownProject(projectRoot, options.customHome);
   }
-
   return { config, createdNew, hostAdapt };
 }
 

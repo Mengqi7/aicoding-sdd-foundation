@@ -14,7 +14,9 @@ import {
   handleDoctorCommand,
   handleInitCommand,
   handleInstallCommand,
+  handleSetupPromptCommand,
   handleUpdateCommand,
+  handleUpgradeCommand,
 } from '../commands/setup.ts';
 import {
   handleArchiveCommand,
@@ -34,6 +36,7 @@ import {
   handleStatusOrNextCommand,
 } from '../commands/workflow.ts';
 import { realpathNativeSafe, resolveProjectRoot } from '../core/rootResolver.ts';
+import { isStandaloneBinaryRuntime } from '../core/runtimeHome.ts';
 import { SddCliError } from '../core/schema.ts';
 import {
   CLI_COMMAND_SPECS,
@@ -75,10 +78,12 @@ export function runCli(argv: string[] = process.argv.slice(2)): void {
 
   try {
     if (parsed.flags.version || parsed.command === 'version') {
+      const standalone = isStandaloneBinaryRuntime();
+      const runtimeLabel = standalone ? 'standalone' : `node ${process.versions.node}`;
       printOutput(
         asJson,
-        { ok: true, version: PACKAGE_VERSION, nodeVersion: process.versions.node },
-        `aicoding-sdd-foundation v${PACKAGE_VERSION} (node ${process.versions.node})`
+        { ok: true, version: PACKAGE_VERSION, standalone, nodeVersion: process.versions.node },
+        `aicoding-sdd-foundation v${PACKAGE_VERSION} (${runtimeLabel})`
       );
       process.exitCode = 0;
       return;
@@ -95,16 +100,26 @@ export function runCli(argv: string[] = process.argv.slice(2)): void {
       return;
     }
 
+    if (parsed.command === 'install') {
+      handleInstallCommand(parsed, asJson);
+      return;
+    }
+    if (parsed.command === 'upgrade' || parsed.command === 'self-update') {
+      handleUpgradeCommand(parsed, asJson);
+      return;
+    }
+    if (parsed.command === 'setup-prompt') {
+      handleSetupPromptCommand(parsed, asJson);
+      return;
+    }
+
     const explicitRoot = getStringFlag(parsed.flags, 'root');
     const projectRoot =
-      parsed.command === 'init'
+      parsed.command === 'init' || (parsed.command === 'update' && Boolean(parsed.flags.all))
         ? realpathNativeSafe(explicitRoot ?? process.cwd())
         : resolveProjectRoot({ explicitRoot }).root;
 
     switch (parsed.command) {
-      case 'install':
-        handleInstallCommand(parsed, asJson);
-        return;
       case 'init':
         handleInitCommand(projectRoot, parsed, asJson);
         return;

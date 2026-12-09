@@ -16,6 +16,7 @@ export * from './core/testGuard.ts';
 export * from './core/memory.ts';
 export * from './core/specs.ts';
 export * from './core/lifecycle.ts';
+export * from './core/runtimeHome.ts';
 export * from './adapters/toolRegistry.ts';
 export * from './adapters/hostAdapter.ts';
 export { CLI_COMMAND_SPECS, parseArgs } from './cli/args.ts';

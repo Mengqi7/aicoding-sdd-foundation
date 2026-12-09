@@ -63,6 +63,8 @@ export interface HostAdaptOptions {
   dryRun?: boolean;
   force?: boolean;
   uninstall?: boolean;
+  /** 显式要求在业务项目内生成 `.sdd/bin/sdd.mjs` 便携转发脚本（默认关闭，保持业务项目 100% 零运行代码污染） */
+  portableLauncher?: boolean;
 }
 
 export interface HostAdaptResult {
@@ -101,7 +103,7 @@ export const WORKFLOW_ACTIONS: readonly WorkflowActionDef[] = [
       'SDD 规范驱动开发统一路由入口（对标 /openspec）。不确定用哪个命令、想查询进度或连续执行多步时直接唤醒。',
     body: `# SDD 智能路由总入口（Fluid Spec-Driven Development）
 
-当用户唤醒本技能或直接表达需求时，请先在终端运行 \`sdd list --json\` 与 \`sdd status --json\`（无全局 \`sdd\` 时运行 \`node .sdd/bin/sdd.mjs\`）感知真实工程状态，按用户意图自动路由：
+当用户唤醒本技能或直接表达需求时，请先在终端运行 \`sdd list --json\` 与 \`sdd status --json\` 感知真实工程状态，按用户意图自动路由：
 
 1. **想法尚模糊 / 想探讨技术方案**：进入 **Explore（自由探索）** 模式——使用宿主原生 \`lsp\` 与只读工具扫描代码、查看 \`.sdd/specs/\` 活体规格，**不写业务代码、不建空目录**；待方案收敛后询问是否立项（Propose）。
 2. **明确要开发某项功能或修 Bug**：
@@ -515,7 +517,8 @@ export function installHostAdapters(
   if (!isSelfRepo) {
     const launcherFile = join(projectRoot, '.sdd', 'bin', 'sdd.mjs');
     const sddReadmePath = join(projectRoot, '.sdd', 'README.md');
-    if (uninstall) {
+    if (uninstall || !options.portableLauncher) {
+      // 默认不在用户业务工程内生成任何 `.mjs` 代码（真实引擎位于 C 盘 `~/.sdd/bin`），若存在旧版残留则自动清理！
       if (ops.view.exists(launcherFile)) ops.removeFile(launcherFile, 'sdd');
       if (ops.view.exists(sddReadmePath)) ops.removeFile(sddReadmePath, 'sdd');
     } else {
@@ -592,7 +595,11 @@ export function installHostAdapters(
 
   const skillBasePrefix =
     targetTools.length > 0 && !isSelfRepo ? '.agents/skills' : '~/.agents/skills';
-  const fallbackCmd = isSelfRepo ? 'npm run sdd --' : 'node .sdd/bin/sdd.mjs';
+  const fallbackCmd = isSelfRepo
+    ? 'npm run sdd --'
+    : options.portableLauncher
+      ? 'node .sdd/bin/sdd.mjs'
+      : '~/.sdd/bin/sdd';
   const guidanceBlock = renderGuidanceBlock(skillBasePrefix, 'sdd', fallbackCmd);
 
   let wroteSharedAgentsSkills = false;
@@ -729,6 +736,11 @@ export function installHostAdapters(
     }
 
     // 4. 维护宿主引导标记块（严格保留用户原有内容）
+    // 4. 维护宿主引导标记块：
+    //    - Cursor 使用独立专属规则文件 `.cursor/rules/sdd.mdc`；
+    //    - 现代 `--tools` 模式下，仅当项目原本已存在 `CLAUDE.md` / `AGENTS.md` / `.github/copilot-instructions.md` 时才无侵入更新标记块，
+    //      保持像 GitHub Copilot 项目仅生成干净的 `.sdd/` + `.github/prompts/` + `.github/skills/`（对齐 OpenSpec 零多余文件体验）；
+    //    - 旧版 `--hosts` 显式兼容模式继续按原契约生成。
     if (tool.guidanceFile && (explicitHosts.length > 0 || toolsFlag !== undefined || uninstall)) {
       const targetGuidance = join(projectRoot, tool.guidanceFile);
       if (uninstall) {
@@ -742,8 +754,10 @@ export function installHostAdapters(
           upsertMarkedBlockInOps(ops, targetGuidance, guidanceBlock, tool.id);
         }
         updatedHostFiles.push(tool.guidanceFile);
-      } else if (upsertMarkedBlockInOps(ops, targetGuidance, guidanceBlock, tool.id)) {
-        updatedHostFiles.push(tool.guidanceFile);
+      } else if (isLegacyExplicitHosts || ops.view.exists(targetGuidance)) {
+        if (upsertMarkedBlockInOps(ops, targetGuidance, guidanceBlock, tool.id)) {
+          updatedHostFiles.push(tool.guidanceFile);
+        }
       }
     }
   }

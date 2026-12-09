@@ -1,6 +1,7 @@
 /**
  * @file src/commands/setup.ts
- * @description 环境初始化、指纹安全升级与健康诊断命令编排（`init` / `install` / `update` / `doctor`）。
+ * @description 环境独立安装、项目零侵入初始化、一键拉取升级与健康诊断命令编排
+ *             （`install` / `upgrade` / `init` / `update` / `setup-prompt` / `doctor`）。
  */
 
 import { existsSync } from 'node:fs';
@@ -11,6 +12,16 @@ import { getStringFlag, type ParsedCliArgs } from '../cli/args.ts';
 import { printOutput } from '../cli/output.ts';
 import { inspectGitModifiedFiles } from '../core/checker.ts';
 import { validateLifecycleConfig } from '../core/lifecycle.ts';
+import {
+  getGlobalSddHome,
+  installOrUpgradeRuntimeHome,
+  isStandaloneBinaryRuntime,
+  readInstallManifest,
+  readKnownProjects,
+  rememberKnownProject,
+  renderAiSetupPrompt,
+  syncAllKnownProjectsWithRuntime,
+} from '../core/runtimeHome.ts';
 import {
   SddCliError,
   VALID_HOSTS,
@@ -62,27 +73,134 @@ export function handleInstallCommand(parsed: ParsedCliArgs, asJson: boolean): vo
   const dryRun = Boolean(parsed.flags['dry-run']);
   const force = Boolean(parsed.flags.force);
   const uninstall = Boolean(parsed.flags.uninstall);
+  const globalOnly = Boolean(parsed.flags['global-only']);
+  const fromSource = getStringFlag(parsed.flags, 'from');
+  const branch = getStringFlag(parsed.flags, 'branch');
+  const preferBinary = Boolean(parsed.flags['prefer-binary']);
+  const noPath = Boolean(parsed.flags['no-path']);
+
+  // 若处于 `--dry-run`、`--uninstall` 或 `--global-only`，仅对账全局用户目录 Skills（完全向后兼容原契约）
+  if (dryRun || uninstall || globalOnly) {
+    const prevSkip = process.env.SDD_SKIP_GLOBAL_SKILLS;
+    delete process.env.SDD_SKIP_GLOBAL_SKILLS;
+    const res = installGlobalSkills(customHome || undefined, {
+      profile,
+      dryRun,
+      force,
+      uninstall,
+    });
+    if (prevSkip !== undefined) process.env.SDD_SKIP_GLOBAL_SKILLS = prevSkip;
+
+    printOutput(
+      asJson,
+      { ok: true, dryRun, profile, ...res },
+      [
+        `[SDD Install${dryRun ? ' (DRY-RUN)' : ''}] Synced ${res.installedSkillNames.length} global SDD skills (${profile} profile).`,
+        ...(res.globalSkillDirs.length > 0
+          ? [`  Global Skill Directories: ${res.globalSkillDirs.join(', ')}`]
+          : ['  (Skipped in isolated environment)']),
+      ].join('\n')
+    );
+    process.exitCode = 0;
+    return;
+  }
+
+  // 完整引擎安装：将可执行程序与运行时安装至 `C:\Users\<user>\.sdd\bin`（`~/.sdd/bin`），并同步全局 Skills
+  const runtimeRes = installOrUpgradeRuntimeHome({
+    action: 'install',
+    customHome,
+    fromSource,
+    branch,
+    preferBinary,
+    syncProjects: false,
+    force,
+    skipPathModification: noPath,
+  });
 
   const prevSkip = process.env.SDD_SKIP_GLOBAL_SKILLS;
   delete process.env.SDD_SKIP_GLOBAL_SKILLS;
-  const res = installGlobalSkills(customHome || undefined, {
+  const globalRes = installGlobalSkills(customHome ? runtimeRes.sddHome : undefined, {
     profile,
-    dryRun,
     force,
-    uninstall,
   });
   if (prevSkip !== undefined) process.env.SDD_SKIP_GLOBAL_SKILLS = prevSkip;
 
+  const lines = [
+    `[SDD Install] Installed SDD v${runtimeRes.version}${runtimeRes.commitSha ? ` (${runtimeRes.commitSha})` : ''} [${runtimeRes.mode}]`,
+    `  • Runtime Home    : ${runtimeRes.sddHome} (outside user repos — zero project code clutter)`,
+    `  • CLI Executable  : ${runtimeRes.executablePath}`,
+    `  • Install Source  : ${runtimeRes.source}`,
+    `  • User PATH       : ${runtimeRes.pathUpdated ? `Added ${runtimeRes.binDir} (open a new terminal if needed)` : runtimeRes.onCurrentPath ? 'Already on PATH ✓' : `Add ${runtimeRes.binDir} to PATH`}`,
+    `  • Next in Project : cd <your-project> && sdd init --tools copilot   (or claude, cursor, omp, codex, codebuddy, trae)`,
+    `  • Future Upgrades : sdd upgrade`,
+  ];
+
   printOutput(
     asJson,
-    { ok: true, dryRun, profile, ...res },
-    [
-      `[SDD Install${dryRun ? ' (DRY-RUN)' : ''}] Synced ${res.installedSkillNames.length} global SDD skills (${profile} profile).`,
-      ...(res.globalSkillDirs.length > 0
-        ? [`  Global Skill Directories: ${res.globalSkillDirs.join(', ')}`]
-        : ['  (Skipped in isolated environment)']),
-    ].join('\n')
+    {
+      ...runtimeRes,
+      profile,
+      globalSkillDirs: globalRes.globalSkillDirs,
+      installedSkillNames: globalRes.installedSkillNames,
+      planEntries: globalRes.planEntries,
+    },
+    lines.join('\n')
   );
+  process.exitCode = 0;
+}
+
+export function handleUpgradeCommand(parsed: ParsedCliArgs, asJson: boolean): void {
+  const customHome = getStringFlag(parsed.flags, 'home');
+  const fromSource = getStringFlag(parsed.flags, 'from');
+  const branch = getStringFlag(parsed.flags, 'branch');
+  const preferBinary = Boolean(parsed.flags['prefer-binary']);
+  const force = Boolean(parsed.flags.force);
+  const noPath = Boolean(parsed.flags['no-path']);
+  const syncProjects = !Boolean(parsed.flags['no-sync-projects']);
+
+  const upgradeRes = installOrUpgradeRuntimeHome({
+    action: 'upgrade',
+    customHome,
+    fromSource,
+    branch,
+    preferBinary,
+    syncProjects,
+    force,
+    skipPathModification: noPath,
+  });
+
+  if (!customHome) {
+    const prevSkip = process.env.SDD_SKIP_GLOBAL_SKILLS;
+    delete process.env.SDD_SKIP_GLOBAL_SKILLS;
+    installGlobalSkills(undefined, { force });
+    if (prevSkip !== undefined) process.env.SDD_SKIP_GLOBAL_SKILLS = prevSkip;
+  }
+
+  const fromVerLabel = upgradeRes.previousVersion
+    ? `v${upgradeRes.previousVersion}${upgradeRes.previousCommitSha ? ` (${upgradeRes.previousCommitSha})` : ''}`
+    : '(fresh)';
+  const toVerLabel = `v${upgradeRes.version}${upgradeRes.commitSha ? ` (${upgradeRes.commitSha})` : ''}`;
+
+  const lines = [
+    `[SDD Upgrade] ${fromVerLabel} -> ${toVerLabel} [${upgradeRes.mode}]`,
+    `  • Runtime Home    : ${upgradeRes.sddHome}`,
+    `  • CLI Executable  : ${upgradeRes.executablePath}`,
+    `  • Synced Projects : ${upgradeRes.syncedProjects.length} registered project(s)`,
+    ...upgradeRes.syncedProjects.map((p) =>
+      p.ok
+        ? `    ✓ ${p.projectRoot} [tools: ${p.configuredTools.join(', ') || 'none'}${p.keptUserModifiedCount > 0 ? `, preserved ${p.keptUserModifiedCount} user-edited` : ''}]`
+        : `    ✗ ${p.projectRoot} (${p.error})`
+    ),
+  ];
+
+  printOutput(asJson, upgradeRes, lines.join('\n'));
+  process.exitCode = 0;
+}
+
+export function handleSetupPromptCommand(parsed: ParsedCliArgs, asJson: boolean): void {
+  const gitUrl = getStringFlag(parsed.flags, 'git-url') ?? getStringFlag(parsed.flags, 'from');
+  const promptText = renderAiSetupPrompt({ gitUrl });
+  printOutput(asJson, { ok: true, prompt: promptText }, promptText);
   process.exitCode = 0;
 }
 
@@ -146,6 +264,8 @@ export function handleInitCommand(
   const dryRun = Boolean(parsed.flags['dry-run']);
   const force = Boolean(parsed.flags.force);
   const uninstall = Boolean(parsed.flags.uninstall);
+  const portableLauncher = Boolean(parsed.flags['portable-launcher']);
+  const customHome = getStringFlag(parsed.flags, 'home');
 
   const result = initWorkspace(projectRoot, {
     projectName,
@@ -159,6 +279,8 @@ export function handleInitCommand(
     dryRun,
     force,
     uninstall,
+    portableLauncher,
+    customHome,
   });
 
   const actionHeadline = uninstall
@@ -207,20 +329,47 @@ export function handleUpdateCommand(
   parsed: ParsedCliArgs,
   asJson: boolean
 ): void {
+  const customHome = getStringFlag(parsed.flags, 'home');
+  const dryRun = Boolean(parsed.flags['dry-run']);
+  const force = Boolean(parsed.flags.force);
+
+  // `sdd update --all`：无需进入具体项目目录，一键批量刷新 `projects.json` 中记录的全部本机项目！
+  if (Boolean(parsed.flags.all)) {
+    const synced = syncAllKnownProjectsWithRuntime({
+      customHome,
+      force,
+      dryRun,
+    });
+    printOutput(
+      asJson,
+      { ok: true, all: true, dryRun, syncedProjects: synced },
+      [
+        `[SDD Update --all${dryRun ? ' (DRY-RUN)' : ''}] Refreshed ${synced.length} registered project(s):`,
+        ...synced.map((p) =>
+          p.ok
+            ? `  ✓ ${p.projectRoot} (${p.configuredTools.join(', ') || 'no project tools'})`
+            : `  ✗ ${p.projectRoot}: ${p.error}`
+        ),
+      ].join('\n')
+    );
+    process.exitCode = synced.some((p) => !p.ok) ? 2 : 0;
+    return;
+  }
+
   const cfg = readProjectConfig(projectRoot);
   const toolsRaw = getStringFlag(parsed.flags, 'tools');
   const effectiveTools =
     toolsRaw ?? (cfg.aiTools && cfg.aiTools.length > 0 ? cfg.aiTools.join(',') : undefined);
   const profile = parseProfileFlag(getStringFlag(parsed.flags, 'profile')) ?? cfg.profile ?? 'core';
   const delivery = parseDeliveryFlag(getStringFlag(parsed.flags, 'delivery')) ?? cfg.delivery ?? 'both';
-  const dryRun = Boolean(parsed.flags['dry-run']);
-  const force = Boolean(parsed.flags.force);
+  const portableLauncher = Boolean(parsed.flags['portable-launcher']);
 
   const adapt = installHostAdapters(projectRoot, cfg.hosts ?? [], effectiveTools, {
     profile,
     delivery,
     dryRun,
     force,
+    portableLauncher,
   });
 
   if (!dryRun) {
@@ -230,6 +379,7 @@ export function handleUpdateCommand(
     cfg.profile = profile;
     cfg.delivery = delivery;
     writeProjectConfig(projectRoot, cfg);
+    rememberKnownProject(projectRoot, customHome);
   }
 
   printOutput(
@@ -320,9 +470,18 @@ export function handleDoctorCommand(projectRoot: string, asJson: boolean): void 
   const healthy = nodeOk && initialized && !hasError;
   const activeEntry = changes.find((c) => c.isActive) ?? null;
 
+  const sddHome = getGlobalSddHome();
+  const installManifest = readInstallManifest();
+  const knownProjects = readKnownProjects();
+  const standalone = isStandaloneBinaryRuntime();
+
   const docPayload = {
     ok: true,
     version: PACKAGE_VERSION,
+    standalone,
+    sddHome,
+    installChannel: installManifest?.mode ?? null,
+    knownProjectCount: knownProjects.length,
     healthy,
     nodeVersion: process.versions.node,
     nodeSupported: nodeOk,
@@ -344,11 +503,11 @@ export function handleDoctorCommand(projectRoot: string, asJson: boolean): void 
 
   const docText = [
     `[SDD Doctor v${PACKAGE_VERSION}] Status: ${healthy ? 'HEALTHY ✓' : 'ATTENTION !'}`,
-    `  • Node.js Runtime : v${process.versions.node} (${nodeOk ? 'OK >=18 LTS' : 'UNSUPPORTED'})`,
-    `  • Workspace .sdd/ : ${initialized ? 'Initialized' : 'Not initialized (run `sdd init`)'}`,
+    `  • Runtime Engine  : ${standalone ? 'Standalone Binary (zero Node dependency)' : `Node.js v${process.versions.node}`} | Home: ${sddHome}${installManifest ? ` [${installManifest.mode}]` : ''}`,
+    `  • Workspace .sdd/ : ${initialized ? 'Initialized' : 'Not initialized (run `sdd init --tools <ide>`)'}`,
     `  • Git Repository  : ${gitState.available ? 'Available' : 'Absent (using bounded local snapshot fallback)'}`,
     `  • Configured Tools: ${(cfg?.aiTools ?? []).length > 0 ? cfg!.aiTools!.join(', ') : '(global skills / none in repo)'}`,
-    `  • Active Changes  : ${changes.length} | Living Specs (.sdd/specs/): ${specs.length}`,
+    `  • Active Changes  : ${changes.length} | Living Specs (.sdd/specs/): ${specs.length} | Known Machine Projects: ${knownProjects.length}`,
     ...(crossRepoRefs.length > 0
       ? [`  • Cross-Repo Refs : ${crossRepoRefs.map((r) => `${r.id}:${r.available ? `${r.specs.length} specs` : 'MISSING'}`).join(', ')}`]
       : []),

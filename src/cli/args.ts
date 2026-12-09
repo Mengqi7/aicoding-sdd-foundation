@@ -29,17 +29,35 @@ export interface CliCommandSpec {
  */
 export const CLI_COMMAND_SPECS: readonly CliCommandSpec[] = [
   {
+    name: 'install',
+    summary: '将 SDD 引擎独立安装至 C 盘用户目录 ~/.sdd/bin（不在业务项目留代码），支持 Git 源/本地源/二进制安装',
+    usage: 'sdd install [--from <git-url|local-dir>] [--branch <name>] [--home <dir>] [--prefer-binary] [--global-only] [--no-path]',
+    supportedFlags: ['from', 'branch', 'home', 'prefer-binary', 'global-only', 'no-path', 'profile', 'dry-run', 'force', 'uninstall', 'json'],
+  },
+  {
+    name: 'upgrade',
+    aliases: ['self-update'],
+    summary: '一键拉取最新推送代码重新编译 ~/.sdd/runtime，并自动刷新本机所有已接入项目的 Prompts 与 Skills',
+    usage: 'sdd upgrade [--from <git-url|local-dir>] [--branch <name>] [--home <dir>] [--no-sync-projects] [--force]',
+    supportedFlags: ['from', 'branch', 'home', 'prefer-binary', 'no-sync-projects', 'no-path', 'force', 'json'],
+  },
+  {
     name: 'init',
-    aliases: ['install'],
-    summary: '初始化 .sdd/ 工作区并按档位安全安装 AI 工具技能/命令',
-    usage: 'sdd init [--tools <list|all|none>] [--profile <core|full>] [--delivery <skills|commands|both>] [--scope <project|global>] [--lang <zh-CN|en>] [--dry-run] [--force] [--uninstall]',
-    supportedFlags: ['name', 'project', 'track', 'hosts', 'tools', 'lang', 'language', 'profile', 'delivery', 'scope', 'dry-run', 'force', 'uninstall', 'home', 'root', 'json'],
+    summary: '在当前业务项目中零代码侵入初始化 .sdd/ 与当前 IDE 的 prompts + skills（如 --tools copilot）',
+    usage: 'sdd init [--tools <list|all|none>] [--profile <core|full>] [--delivery <skills|commands|both>] [--lang <zh-CN|en>] [--dry-run] [--force] [--uninstall]',
+    supportedFlags: ['name', 'project', 'track', 'hosts', 'tools', 'lang', 'language', 'profile', 'delivery', 'scope', 'portable-launcher', 'dry-run', 'force', 'uninstall', 'home', 'root', 'json'],
   },
   {
     name: 'update',
-    summary: '基于内容指纹对账刷新项目已配置的 AI 助手技能与命令（保留用户手改文件）',
-    usage: 'sdd update [--tools <list>] [--profile <core|full>] [--delivery <skills|commands|both>] [--dry-run] [--force]',
-    supportedFlags: ['tools', 'profile', 'delivery', 'dry-run', 'force', 'root', 'json'],
+    summary: '基于内容指纹刷新当前项目（或 --all 本机全部已登记项目）的 AI 助手技能与命令（保留用户手改文件）',
+    usage: 'sdd update [--all] [--tools <list>] [--profile <core|full>] [--delivery <skills|commands|both>] [--dry-run] [--force]',
+    supportedFlags: ['all', 'tools', 'profile', 'delivery', 'portable-launcher', 'home', 'dry-run', 'force', 'root', 'json'],
+  },
+  {
+    name: 'setup-prompt',
+    summary: '输出可一键粘贴给 AI 编程助手的自动化安装与项目初始化提示词（对标 OpenSpec Setup Prompt）',
+    usage: 'sdd setup-prompt [--git-url <url>] [--json]',
+    supportedFlags: ['git-url', 'from', 'json'],
   },
   {
     name: 'doctor',
@@ -142,6 +160,11 @@ export const BOOLEAN_FLAGS: Readonly<Record<string, true>> = {
   all: true,
   bulk: true,
   'no-color': true,
+  'prefer-binary': true,
+  'global-only': true,
+  'no-path': true,
+  'no-sync-projects': true,
+  'portable-launcher': true,
 };
 
 /** 所有合法顶层命令与别名的快速查找集合（供治理单测与参数校验使用） */
