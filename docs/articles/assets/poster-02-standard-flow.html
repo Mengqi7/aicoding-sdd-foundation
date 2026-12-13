@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI Coding 标准流程</title>
+<style>
+  :root{
+    --paper:#f7f4ee; --ink:#20242a; --muted:#6b6257;
+    --red:#c0392b; --line:#d8d0c2;
+    --blue:#e9f1fb; --blue-b:#b9cdea;
+    --green:#eaf5e9; --green-b:#b9d8b6;
+    --purple:#f3ecfa; --purple-b:#d3c1e8;
+    --yellow:#fdf4da; --yellow-b:#e7d49a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{background:var(--paper);}
+  body{
+    width:1400px;padding:52px 60px 40px;
+    font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+    color:var(--ink);-webkit-font-smoothing:antialiased;
+  }
+  .kicker{font-size:16px;letter-spacing:.26em;color:var(--red);font-weight:700;}
+  h1{font-family:"Source Han Serif SC","Noto Serif SC","SimSun",serif;font-size:58px;line-height:1.15;font-weight:800;margin-top:12px;letter-spacing:-1px;}
+  h1 .red{color:var(--red);}
+  .sub{font-size:21px;color:var(--muted);margin-top:12px;}
+  .sub b{color:var(--ink);}
+  .rule{height:2px;background:var(--ink);margin-top:22px;}
+
+  .layout{display:grid;grid-template-columns:1.45fr 1fr;gap:26px;margin-top:24px;}
+
+  .flow{border-right:1px solid var(--line);padding-right:24px;}
+  .flow-title{font-size:18px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-bottom:12px;}
+  .step{display:grid;grid-template-columns:56px 1fr 92px;gap:12px;padding:11px 0;border-bottom:1px dashed var(--line);align-items:start;}
+  .step:last-child{border-bottom:none;}
+  .step .n{font-family:"Source Han Serif SC","SimSun",serif;font-size:26px;font-weight:800;color:var(--red);line-height:1.1;}
+  .step .name{font-size:19px;font-weight:800;margin-bottom:3px;}
+  .step .act{font-size:14.5px;color:#4a4f55;line-height:1.5;}
+  .step .art{font-size:12.5px;color:var(--muted);margin-top:4px;}
+  .step .art b{color:#2f5f9e;font-weight:700;}
+  .gate{justify-self:end;font-size:12px;font-weight:800;border-radius:99px;padding:5px 10px;white-space:nowrap;}
+  .gate.human{background:var(--red);color:#fff;}
+  .gate.machine{background:var(--yellow);border:1px solid var(--yellow-b);color:#7a5b12;}
+  .gate.none{background:#fff;border:1px solid var(--line);color:var(--muted);}
+
+  .side{display:flex;flex-direction:column;gap:14px;}
+  .box{border:1.5px solid var(--line);border-radius:12px;background:#fff;padding:16px 18px;}
+  .box.blue{background:var(--blue);border-color:var(--blue-b);}
+  .box.green{background:var(--green);border-color:var(--green-b);}
+  .box.purple{background:var(--purple);border-color:var(--purple-b);}
+  .box h3{font-size:17px;font-weight:800;margin-bottom:9px;display:flex;align-items:center;gap:8px;}
+  .box h3 .dot{width:8px;height:8px;border-radius:50%;background:var(--red);display:inline-block;}
+  .box table{width:100%;border-collapse:collapse;font-size:13.5px;}
+  .box th,.box td{text-align:left;padding:5px 4px;border-bottom:1px solid rgba(0,0,0,.08);vertical-align:top;}
+  .box th{font-size:12px;color:var(--muted);font-weight:700;}
+  .box td b{font-weight:800;}
+  .box ul{list-style:none;}
+  .box li{font-size:13.5px;line-height:1.55;padding-left:14px;position:relative;margin-bottom:4px;color:#34393f;}
+  .box li::before{content:"·";position:absolute;left:3px;top:-1px;color:var(--red);font-weight:900;font-size:18px;}
+  .box .small{font-size:12.5px;color:var(--muted);line-height:1.5;margin-top:6px;}
+  .gates{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  .gatecard{border:1px solid rgba(0,0,0,.1);border-radius:9px;padding:8px 10px;background:#fff;}
+  .gatecard .g{font-size:12px;font-weight:800;color:var(--red);}
+  .gatecard .t{font-size:14px;font-weight:800;margin:1px 0 2px;}
+  .gatecard .d{font-size:11.5px;color:var(--muted);line-height:1.4;}
+
+  .tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:18px;border-top:1px solid var(--line);padding-top:14px;}
+  .tool-card{border:1.5px solid var(--line);border-radius:10px;background:#fff;padding:12px 14px;border-top-width:5px;}
+  .tool-card.blue{border-top-color:#2f5f9e;background:var(--blue);}
+  .tool-card.green{border-top-color:#3c7a3a;background:var(--green);}
+  .tool-card.purple{border-top-color:#6a4a91;background:var(--purple);}
+  .tool-card .tc-tag{font-size:11px;font-weight:800;letter-spacing:.1em;color:var(--muted);}
+  .tool-card h4{font-size:16px;font-weight:800;margin:2px 0 5px;}
+  .tool-card p{font-size:12.5px;line-height:1.55;color:#3a3f45;}
+
+  .band{margin-top:20px;border-top:2px solid var(--ink);padding-top:16px;display:flex;align-items:center;justify-content:space-between;gap:18px;}
+  .band .eq{font-size:18px;font-weight:800;}
+  .band .eq span{color:var(--red);}
+  .band .right{font-size:13px;color:var(--muted);text-align:right;line-height:1.6;}
+</style>
+</head>
+<body>
+
+  <div class="kicker">AI CODING STANDARD FLOW</div>
+  <h1>一条能落地的 <span class="red">AI Coding 标准流程</span></h1>
+  <p class="sub">7 个阶段 × 3 条轨道 × 4 道门，把「跑偏」挡在<span class="red">动手之前</span>和<span class="red">交付之前</span>。</p>
+  <div class="rule"></div>
+
+  <div class="layout">
+    <div class="flow">
+      <div class="flow-title">阶段流水线</div>
+
+      <div class="step">
+        <div class="n">S0</div>
+        <div>
+          <div class="name">受理与分轨</div>
+          <div class="act">一句话写清目标态；粗扫影响面；给出 Fast / Standard / Epic 建议</div>
+          <div class="art">产物：<b>轨道建议 + 影响面</b></div>
+        </div>
+        <div class="gate none">无门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S1</div>
+        <div>
+          <div class="name">探索与澄清</div>
+          <div class="act">两跳调用链 + 可复用资产；分「事实 / 推荐 / 待拍板」；一次一问；写 Given/When/Then</div>
+          <div class="art">产物：<b>01-explore-and-req.md + decision-memo.md</b></div>
+        </div>
+        <div class="gate human">G1 需求门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S2</div>
+        <div>
+          <div class="name">设计与契约</div>
+          <div class="act">接口字段 / 错误码 / 数据迁移 / UI 五态 / non-goals；跨团队接口要 owner 签字</div>
+          <div class="art">产物：<b>02-design.md（§1 全局红线）</b></div>
+        </div>
+        <div class="gate human">G2 设计门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S3</div>
+        <div>
+          <div class="name">拆解与排期</div>
+          <div class="act">1–4 文件/卡；写域 + 验收命令 + 必测场景；垂直切片；Blocked-by 无环</div>
+          <div class="art">产物：<b>03-tasks.md + tasks/T*.md</b></div>
+        </div>
+        <div class="gate human">G3 拆解门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S4</div>
+        <div>
+          <div class="name">单卡实现</div>
+          <div class="act">RED → GREEN → REFACTOR → scope check → receipt；只读当前卡 + 契约切片 + digest</div>
+          <div class="art">产物：<b>代码 + 测试 + 回执</b></div>
+        </div>
+        <div class="gate machine">机器门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S5</div>
+        <div>
+          <div class="name">评审</div>
+          <div class="act">卡级双轴（Spec + Standards）+ 分支级五维；findings 必须有锚；Critical 清零</div>
+          <div class="art">产物：<b>review 报告 + 处置记录</b></div>
+        </div>
+        <div class="gate machine">机器门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S6</div>
+        <div>
+          <div class="name">验证与交付</div>
+          <div class="act">真实进程/服务/浏览器 E2E；CI 基于 merge-base diff；未验证项显式列出</div>
+          <div class="art">产物：<b>04-verify-report.md + CI</b></div>
+        </div>
+        <div class="gate human">G4 交付门</div>
+      </div>
+
+      <div class="step">
+        <div class="n">S7</div>
+        <div>
+          <div class="name">归档与复盘</div>
+          <div class="act">规格增量合并；ADR / issues / project-context 更新；记录周期、返工、成本</div>
+          <div class="art">产物：<b>05-summary.md + specs 合并</b></div>
+        </div>
+        <div class="gate none">无门</div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="box blue">
+        <h3><span class="dot"></span>三条轨道：成本控制</h3>
+        <table>
+          <tr><th>轨道</th><th>适用</th><th>走哪些阶段</th></tr>
+          <tr><td><b>Fast</b></td><td>≤3 文件、≤1 天</td><td>S0 → S1 简 → 单卡 → S4 → 轻验证</td></tr>
+          <tr><td><b>Standard</b></td><td>2–6 卡</td><td>S0–S7 全流程，4 道门</td></tr>
+          <tr><td><b>Epic</b></td><td>&gt;6 卡 / 多期</td><td>高层设计 → 分期 → 每期滚动 Standard</td></tr>
+        </table>
+        <div class="small">小改别上重流程，大改别裸奔。</div>
+      </div>
+
+      <div class="box">
+        <h3><span class="dot"></span>四道门：人来拍板</h3>
+        <div class="gates">
+          <div class="gatecard"><div class="g">G1</div><div class="t">需求门</div><div class="d">目标 / 边界 / 验收 / 轨道</div></div>
+          <div class="gatecard"><div class="g">G2</div><div class="t">设计门</div><div class="d">契约 / 数据 / UI 态 / non-goals</div></div>
+          <div class="gatecard"><div class="g">G3</div><div class="t">拆解门</div><div class="d">粒度 / 依赖 / 写域 / 验收命令</div></div>
+          <div class="gatecard"><div class="g">G4</div><div class="t">交付门</div><div class="d">端到端证据 / 未验证项 / 回归</div></div>
+        </div>
+      </div>
+
+      <div class="box green">
+        <h3><span class="dot"></span>上下文协议：只读该读的</h3>
+        <ul>
+          <li>每阶段只读上游定稿 + 切片，禁止整段历史</li>
+          <li><b>/clear 只在阶段边界</b>：S1→S2、S2→S3；阶段内用 /compact</li>
+          <li><b>digest 是承重墙</b>：只放决策、死路、交接</li>
+          <li>强 / 中 / 轻三档模型：规格评审用强，实现用中，机械步骤用轻</li>
+        </ul>
+      </div>
+
+      <div class="box purple">
+        <h3><span class="dot"></span>证据协议：没有新鲜证据，不许说完成</h3>
+        <ul>
+          <li>每条「完成/通过」附：命令 + 退出码 + 用例数 + 哈希</li>
+          <li>review findings 必须有文件:行；Critical 未清零不交付</li>
+          <li>verify 的每条 ✅ 必须有锚点；0 用例判失败</li>
+          <li>「本期通过」≠「项目完成」，未验证项要显式列出</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="tools">
+    <div class="tool-card blue">
+      <div class="tc-tag">契约层</div>
+      <h4>OpenSpec 在哪发力</h4>
+      <p>S1 存共识（proposal）· S2 写 design.md · S7 把 delta 合并归档，形成长期记忆</p>
+    </div>
+    <div class="tool-card green">
+      <div class="tc-tag">执行层</div>
+      <h4>Superpowers 在哪发力</h4>
+      <p>S3 写可执行计划 · S4 跑 TDD 铁律 + fresh 子代理 · S5 独立 reviewer 两轴审</p>
+    </div>
+    <div class="tool-card purple">
+      <div class="tc-tag">质量层</div>
+      <h4>SDFlow 在哪发力</h4>
+      <p>S1 三问 + decision memo · S2 多镜设计审 · S6 验证锚点与交付审计</p>
+    </div>
+  </div>
+
+  <div class="band">
+    <div class="eq">控制面 = <span>状态</span> + <span>上下文</span> + <span>写域</span> + <span>证据</span> + <span>门</span></div>
+    <div class="right">工具可替换，控制面不可省。<br>配套文章：《从「堆插件」到「编排能力」》</div>
+  </div>
+
+</body>
+</html>

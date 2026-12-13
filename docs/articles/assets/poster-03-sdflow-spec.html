@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Spec 怎么写，AI 才不会跑偏</title>
+<style>
+  :root{
+    --paper:#f7f4ee; --ink:#20242a; --muted:#6b6257;
+    --red:#c0392b; --line:#d8d0c2;
+    --blue:#e9f1fb; --blue-b:#b9cdea;
+    --green:#eaf5e9; --green-b:#b9d8b6;
+    --purple:#f3ecfa; --purple-b:#d3c1e8;
+    --yellow:#fdf4da; --yellow-b:#e7d49a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{background:var(--paper);}
+  body{
+    width:1400px;padding:54px 62px 38px;
+    font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+    color:var(--ink);-webkit-font-smoothing:antialiased;
+  }
+  .kicker{font-size:16px;letter-spacing:.26em;color:var(--red);font-weight:700;}
+  h1{font-family:"Source Han Serif SC","Noto Serif SC","SimSun",serif;font-size:62px;line-height:1.15;font-weight:800;margin-top:12px;letter-spacing:-1px;}
+  h1 .red{color:var(--red);}
+  .sub{font-size:21px;color:var(--muted);margin-top:12px;line-height:1.55;}
+  .sub b{color:var(--ink);}
+  .rule{height:2px;background:var(--ink);margin-top:22px;}
+
+  .sec{margin-top:26px;}
+  .sec-head{display:flex;align-items:baseline;gap:12px;margin-bottom:12px;}
+  .sec-no{font-size:14px;font-weight:800;color:var(--red);letter-spacing:.12em;}
+  .sec-title{font-size:25px;font-weight:800;}
+  .sec-note{font-size:14px;color:var(--muted);margin-left:auto;}
+
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;}
+  .card{border:1.5px solid var(--line);border-radius:13px;background:#fff;padding:16px 18px;}
+  .card.blue{background:var(--blue);border-color:var(--blue-b);}
+  .card.green{background:var(--green);border-color:var(--green-b);}
+  .card.purple{background:var(--purple);border-color:var(--purple-b);}
+  .card.yellow{background:var(--yellow);border-color:var(--yellow-b);}
+  .card .tag{display:inline-block;font-size:12px;font-weight:800;color:#fff;background:var(--ink);border-radius:99px;padding:3px 10px;letter-spacing:.06em;margin-bottom:8px;}
+  .card .tag.blue{background:#2f5f9e;} .card .tag.green{background:#3c7a3a;} .card .tag.purple{background:#6a4a91;} .card .tag.yellow{background:#8a6a16;}
+  .card h3{font-size:20px;font-weight:800;margin-bottom:6px;}
+  .card p{font-size:14.5px;line-height:1.6;color:#34393f;}
+  .card p + p{margin-top:5px;}
+  .card b{color:var(--ink);}
+  .card .mini{font-size:12.5px;color:var(--muted);margin-top:7px;line-height:1.5;}
+
+  .flow{display:grid;grid-template-columns:1fr 34px 1fr 34px 1fr 34px 1fr;align-items:stretch;gap:0;}
+  .fstep{border:1.5px solid var(--blue-b);background:var(--blue);border-radius:12px;padding:15px 16px;}
+  .fstep .n{font-size:12px;font-weight:800;color:#2f5f9e;letter-spacing:.1em;}
+  .fstep h4{font-size:17px;font-weight:800;margin:3px 0 5px;}
+  .fstep p{font-size:13.5px;line-height:1.55;color:#34393f;}
+  .arrow{display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--red);font-weight:800;}
+  .callout{margin-top:10px;border:1.5px dashed var(--red);background:#fff;border-radius:10px;padding:10px 16px;font-size:15px;font-weight:700;}
+  .callout span{color:var(--red);}
+
+  .chain{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;}
+  .stage{border-top:5px solid var(--red);background:#fff;border-radius:10px;padding:14px 16px;border-left:1.5px solid var(--line);border-right:1.5px solid var(--line);border-bottom:1.5px solid var(--line);}
+  .stage:nth-child(1){border-top-color:#2f5f9e;} .stage:nth-child(2){border-top-color:#6a4a91;} .stage:nth-child(3){border-top-color:#3c7a3a;}
+  .stage .cmd{font-family:Consolas,"Courier New",monospace;font-size:14px;font-weight:700;color:var(--red);}
+  .stage h4{font-size:17px;font-weight:800;margin:4px 0 5px;}
+  .stage p{font-size:13.5px;line-height:1.55;color:#34393f;}
+  .stage .gate{display:inline-block;margin-top:8px;font-size:12px;font-weight:800;border-radius:99px;padding:3px 9px;background:var(--red);color:#fff;}
+  .stage .gate.soft{background:var(--yellow);color:#7a5b12;border:1px solid var(--yellow-b);}
+
+  .footer{margin-top:26px;border-top:2px solid var(--ink);padding-top:16px;display:flex;align-items:flex-end;justify-content:space-between;gap:20px;}
+  .footer .big{font-family:"Source Han Serif SC","SimSun",serif;font-size:29px;font-weight:800;line-height:1.3;}
+  .footer .big .red{color:var(--red);}
+  .footer .right{text-align:right;font-size:13px;color:var(--muted);line-height:1.65;}
+  .pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:4px 10px;background:#fff;font-size:12px;color:#4a4f55;margin-left:5px;}
+</style>
+</head>
+<body>
+
+  <div class="kicker">SDFLOW · SPEC QUALITY</div>
+  <h1>Spec 怎么写，<span class="red">AI 才不会跑偏</span></h1>
+  <p class="sub">规格本身也是 AI 写的。管住三件事：<b>怎么问</b>、<b>怎么写</b>、<b>写成什么样</b>。</p>
+  <div class="rule"></div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">01</span>
+      <span class="sec-title">怎么问 · 三问定约束</span>
+      <span class="sec-note">让 AI 找问题、给推荐，决策由你拍板</span>
+    </div>
+    <div class="grid3">
+      <div class="card blue">
+        <span class="tag blue">问谁</span>
+        <h3>先分清答案在哪</h3>
+        <p><b>仓里 / 机器上 / 公开资料</b>：AI 自己查，给结论，不问人。</p>
+        <p><b>有候选与依据</b>：带「推荐 + 依据 + 代价 + 备选」来，人只拍板。</p>
+        <p><b>只在人脑子里</b>：偏好、踩过的坑、组织约束——才问。</p>
+        <div class="mini">人做的是拍板，不是替 AI 做调研。</div>
+      </div>
+      <div class="card green">
+        <span class="tag green">先问什么</span>
+        <h3>先攻承重约束</h3>
+        <p>支撑多个候选方案的<b>前提性约束</b>先打。</p>
+        <p>它一旦被证伪，依赖它的方案整体重估，而不是在细节里继续优化。</p>
+        <p>一次只问一个，每个问题都带推荐与后果。</p>
+        <div class="mini">别把「问了十个问题」当成问得深。</div>
+      </div>
+      <div class="card purple">
+        <span class="tag purple">何时停</span>
+        <h3>共识 + 证据锚</h3>
+        <p><b>不是</b>「问题问完了」，也<b>不是</b>「问了 N 轮」。</p>
+        <p>而是：人机共识，且承重约束<b>逐条站稳</b>；每条都有可核验的证据锚（<code>file:line</code> / 命令输出 / 确认记录）。</p>
+        <div class="mini">站不稳的约束，要显式标成「待定」，不能写成「已确认」。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">02</span>
+      <span class="sec-title">怎么写 · 先落纪要，再成文</span>
+      <span class="sec-note">单一源：decision memo</span>
+    </div>
+    <div class="flow">
+      <div class="fstep">
+        <div class="n">STEP 1</div>
+        <h4>起手就建三样</h4>
+        <p>分支 + change 目录 + <b>纪要草稿</b>。不先写四件套。</p>
+      </div>
+      <div class="arrow">→</div>
+      <div class="fstep">
+        <div class="n">STEP 2</div>
+        <h4>拍板一条，落一条</h4>
+        <p>决策、理由、被否选项、证据，当场写进 memo；崩溃只丢最后一次保存。</p>
+      </div>
+      <div class="arrow">→</div>
+      <div class="fstep">
+        <div class="n">STEP 3</div>
+        <h4>从纪要一次成文</h4>
+        <p>收住以后，由 memo <b>全量生成</b> proposal / design / specs / tasks，不做局部修补。</p>
+      </div>
+      <div class="arrow">→</div>
+      <div class="fstep">
+        <div class="n">STEP 4</div>
+        <h4>写完逐条回对</h4>
+        <p>四件套 ↔ 纪要逐条核；矛盾当场修，不留给评审。</p>
+      </div>
+    </div>
+    <div class="callout">先落纪要再成文，等于把「<span>决策</span>」和「<span>表述</span>」分开：纪要保证不丢，成文保证一致。</div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">03</span>
+      <span class="sec-title">写成什么样 · 通用 + 领域 + 图表</span>
+      <span class="sec-note">清单外置，不靠 AI 记性</span>
+    </div>
+    <div class="grid3">
+      <div class="card yellow">
+        <span class="tag yellow">通用规则</span>
+        <h3>每份规格都要过</h3>
+        <p>成功指标：拿什么度量，做到什么程度。</p>
+        <p>事实先查再写；方案写清<b>被否选项与理由</b>；假设要能被推翻。</p>
+        <p>代码事实先查再写，不凭记忆。</p>
+      </div>
+      <div class="card green">
+        <span class="tag green">领域规则</span>
+        <h3>按需求带上</h3>
+        <p>底层：通用规则，每份都过。</p>
+        <p>中层：后端 / 嵌入式 / 前端 / DX，按栈触发。</p>
+        <p>上层：语言 / 框架（Go、React…），按需叠加。</p>
+        <div class="mini">写 Go 就是「通用 + 后端 + Go」三层一起过；不一次全上。</div>
+      </div>
+      <div class="card purple">
+        <span class="tag purple">图表规则</span>
+        <h3>按需求画</h3>
+        <p>跨 3+ 组件 → 序列图；多状态 → 状态机。</p>
+        <p><code>Blocked-by ≥ 3</code> → 阻塞 DAG；≥2 候选 → 对比表。</p>
+        <p>含冷却表的并发读写 → 时序图。</p>
+        <div class="mini">图不是装饰，是把「说不清的关系」逼出来。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">04</span>
+      <span class="sec-title">一条链 · 三个阶段</span>
+      <span class="sec-note">阶段三连续跑到 merge</span>
+    </div>
+    <div class="chain">
+      <div class="stage">
+        <div class="cmd">/sdflow-spec</div>
+        <h4>澄清 → 拷问 → 生成</h4>
+        <p>A 澄清共识 → B 逐条拷问、落 memo → C 从 memo 一次生成四件套。</p>
+        <span class="gate soft">人在这里拍板收敛</span>
+      </div>
+      <div class="stage">
+        <div class="cmd">/sdflow-spec-review</div>
+        <h4>多镜设计审</h4>
+        <p>领域镜 + 对抗镜 + 接地读码 + 跨模型第二意见 → 一份报告。</p>
+        <span class="gate">唯一机判人类门</span>
+      </div>
+      <div class="stage">
+        <div class="cmd">/sdflow-ship</div>
+        <h4>实现 → 审 → 归档</h4>
+        <p>3–6 张 tracer-bullet 票 + 收尾票；双轴审；code review；verify；done；merge。</p>
+        <span class="gate soft">连续跑，不再设人类门</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="big">能在写的时候防住的，<br>就别留到<span class="red">评审再查</span>。</div>
+    <div class="right">
+      SDFlow：吸收 grill-me 的拷问 + OpenSpec 的成文<br>
+      补上规格质量、 multi-lens 评审与交付审计<br>
+      <span class="pill">14 skills</span><span class="pill">decision memo</span><span class="pill">OpenSpec 骨架</span>
+    </div>
+  </div>
+
+</body>
+</html>

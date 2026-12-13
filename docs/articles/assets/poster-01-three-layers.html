@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI Coding 三层控制面</title>
+<style>
+  :root{
+    --paper:#f7f4ee; --ink:#20242a; --muted:#6b6257;
+    --red:#c0392b; --line:#d8d0c2;
+    --blue:#e9f1fb; --blue-b:#b9cdea;
+    --green:#eaf5e9; --green-b:#b9d8b6;
+    --purple:#f3ecfa; --purple-b:#d3c1e8;
+    --yellow:#fdf4da; --yellow-b:#e7d49a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{background:var(--paper);}
+  body{
+    width:1400px; padding:58px 64px 44px;
+    font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif;
+    color:var(--ink); -webkit-font-smoothing:antialiased;
+  }
+  .kicker{font-size:17px;letter-spacing:.28em;color:var(--red);font-weight:700;}
+  h1{
+    font-family:"Source Han Serif SC","Noto Serif SC","SimSun",serif;
+    font-size:68px;line-height:1.14;font-weight:800;margin-top:14px;letter-spacing:-1px;
+  }
+  h1 .red{color:var(--red);}
+  .sub{font-size:23px;color:var(--muted);margin-top:16px;line-height:1.6;}
+  .sub b{color:var(--ink);}
+  .rule{height:2px;background:var(--ink);margin:30px 0 0;}
+  .rule-thin{height:1px;background:var(--line);margin:10px 0 0;}
+
+  .sec{margin-top:34px;}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:16px;}
+  .sec-no{font-size:15px;font-weight:800;color:var(--red);letter-spacing:.12em;}
+  .sec-title{font-size:27px;font-weight:800;}
+  .sec-note{font-size:15px;color:var(--muted);margin-left:auto;}
+
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  .card{border:1.5px solid var(--line);border-radius:14px;background:#fff;padding:22px 24px;}
+  .card.blue{background:var(--blue);border-color:var(--blue-b);}
+  .card.green{background:var(--green);border-color:var(--green-b);}
+  .card.purple{background:var(--purple);border-color:var(--purple-b);}
+  .card.yellow{background:var(--yellow);border-color:var(--yellow-b);}
+  .card h3{font-size:23px;font-weight:800;margin-bottom:4px;}
+  .card .tag{display:inline-block;font-size:13px;font-weight:800;color:#fff;background:var(--ink);
+    border-radius:99px;padding:4px 12px;margin-bottom:12px;letter-spacing:.05em;}
+  .card .tag.blue{background:#2f5f9e;} .card .tag.green{background:#3c7a3a;} .card .tag.purple{background:#6a4a91;}
+  .card ul{list-style:none;margin-top:8px;}
+  .card li{font-size:17px;line-height:1.62;padding-left:18px;position:relative;color:#2c3036;}
+  .card li::before{content:"·";position:absolute;left:4px;color:var(--red);font-weight:900;font-size:22px;top:-1px;}
+  .card .oneliner{font-size:19px;font-weight:800;margin:2px 0 10px;}
+  .card .row{font-size:15.5px;line-height:1.55;margin-top:7px;color:#3a3f45;}
+  .card .row b{color:var(--ink);}
+
+  .formula{
+    margin-top:16px;border:1.5px dashed var(--red);border-radius:12px;
+    background:#fff;padding:16px 22px;display:flex;align-items:center;justify-content:center;gap:18px;
+    font-size:21px;font-weight:800;
+  }
+  .formula .op{color:var(--red);font-size:26px;}
+  .formula .res{color:var(--red);}
+
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;}
+  .layer{font-size:13px;font-weight:800;letter-spacing:.14em;color:var(--muted);margin-bottom:8px;}
+
+  .choose{display:grid;grid-template-columns:1fr;gap:10px;}
+  .choose-row{display:grid;grid-template-columns:64px 1fr 1.15fr;align-items:center;gap:14px;
+    border-bottom:1px solid var(--line);padding:12px 4px;}
+  .choose-row:last-child{border-bottom:none;}
+  .choose-row .n{font-family:"Source Han Serif SC","SimSun",serif;font-size:30px;font-weight:800;color:var(--red);}
+  .choose-row .cond{font-size:18px;font-weight:800;}
+  .choose-row .act{font-size:17px;color:#3a3f45;}
+  .choose-row .act b{color:var(--ink);}
+
+  .footer{margin-top:36px;border-top:2px solid var(--ink);padding-top:20px;display:flex;align-items:flex-end;justify-content:space-between;gap:20px;}
+  .footer .big{font-family:"Source Han Serif SC","SimSun",serif;font-size:34px;font-weight:800;line-height:1.25;}
+  .footer .big .red{color:var(--red);}
+  .footer .right{text-align:right;font-size:14px;color:var(--muted);line-height:1.7;}
+  .pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:5px 12px;background:#fff;font-size:13px;color:#4a4f55;margin-left:6px;}
+</style>
+</head>
+<body>
+
+  <div class="kicker">SDD × TDD × 工具链</div>
+  <h1>AI 写代码<span class="red">为什么</span>总跑偏？</h1>
+  <p class="sub">因为缺的不是提示词，是三层控制面：<b>契约</b>、<b>执行</b>、<b>证据</b>。</p>
+  <div class="rule"></div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">01</span>
+      <span class="sec-title">两道保险，缺一不可</span>
+      <span class="sec-note">先把「对错」定义清楚，再证明它</span>
+    </div>
+    <div class="pair">
+      <div class="card blue">
+        <span class="tag blue">契约层</span>
+        <h3>SDD · 规格驱动开发</h3>
+        <div class="oneliner">管「做对的东西」</div>
+        <ul>
+          <li>Requirement + Scenario，把需求写成可验证场景</li>
+          <li>增量 delta，存量系统只写「这次改什么」</li>
+          <li>归档成长期记忆，六个月后还说得清为什么</li>
+        </ul>
+      </div>
+      <div class="card green">
+        <span class="tag green">执行层</span>
+        <h3>TDD · 测试驱动开发</h3>
+        <div class="oneliner">管「把东西做对」</div>
+        <ul>
+          <li>RED：先写失败测试，亲眼看它失败</li>
+          <li>GREEN：只写让测试通过的最小实现</li>
+          <li>REFACTOR：在测试保护下重构，不改行为</li>
+        </ul>
+      </div>
+    </div>
+    <div class="formula">
+      <span>SDD 定义对错</span><span class="op">×</span><span>TDD 证明对错</span><span class="op">=</span><span class="res">可控交付</span>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">02</span>
+      <span class="sec-title">三个工具，长在三层上</span>
+      <span class="sec-note">不是竞品，是栈</span>
+    </div>
+    <div class="grid3">
+      <div class="card blue">
+        <span class="tag blue">契约层 · 规格生命周期</span>
+        <h3>OpenSpec</h3>
+        <div class="oneliner">规格的长期记忆</div>
+        <div class="row"><b>最强：</b>delta + archive，存量友好；30+ 工具适配</div>
+        <div class="row"><b>硬伤：</b>不管测试、不管任务粒度、不管上下文压缩</div>
+        <div class="row"><b>何时用：</b>存量仓 / 多 change 并行 / 跨仓 / 要审计</div>
+      </div>
+      <div class="card green">
+        <span class="tag green">执行层 · 单会话纪律</span>
+        <h3>Superpowers</h3>
+        <div class="oneliner">执行纪律的自动触发器</div>
+        <div class="row"><b>最强：</b>TDD 铁律 + 每任务 fresh 子代理 + 两轴审查</div>
+        <div class="row"><b>硬伤：</b>贵（单次约 $13）、无归档、跨会话弱</div>
+        <div class="row"><b>何时用：</b>0→1 / 多任务功能 / 多宿主 / 要 TDD</div>
+      </div>
+      <div class="card purple">
+        <span class="tag purple">质量层 · 抗自欺与审计</span>
+        <h3>SDFlow</h3>
+        <div class="oneliner">规格的质检线 + 交付审计线</div>
+        <div class="row"><b>最强：</b>三问定约束 + decision memo + 多镜评审 + 验证锚点</div>
+        <div class="row"><b>硬伤：</b>固定成本高、安装复杂、配置税重</div>
+        <div class="row"><b>何时用：</b>长任务 / 多人协作 / 需要每条 ✅ 有证据</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-head">
+      <span class="sec-no">03</span>
+      <span class="sec-title">怎么选：按任务规模，不按名气</span>
+      <span class="sec-note">小改别上重流程，大改别裸奔</span>
+    </div>
+    <div class="choose">
+      <div class="choose-row">
+        <div class="n">01</div>
+        <div class="cond">改一行 / 改配置</div>
+        <div class="act">直接 <b>TDD + 一次 review</b>，不用框架</div>
+      </div>
+      <div class="choose-row">
+        <div class="n">02</div>
+        <div class="cond">1–3 天的功能</div>
+        <div class="act"><b>Superpowers</b>：brainstorming → 计划 → TDD → 收尾</div>
+      </div>
+      <div class="choose-row">
+        <div class="n">03</div>
+        <div class="cond">1–2 周的标准功能</div>
+        <div class="act"><b>OpenSpec</b> 存规格 + <b>TDD</b> 做执行，人工审四件套</div>
+      </div>
+      <div class="choose-row">
+        <div class="n">04</div>
+        <div class="cond">多周 / 跨模块 / 团队</div>
+        <div class="act"><b>三者组合</b> + 自己的控制面：阶段、写域、证据、门</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="big">工具的上限，<br>是<span class="red">流程的下限</span>。</div>
+    <div class="right">
+      下一篇：从「堆插件」到「编排能力」<br>
+      —— 我们的工作流改造方案<br>
+      <span class="pill">OpenSpec 2.4</span><span class="pill">Superpowers 7.1</span><span class="pill">SDFlow 14 skills</span>
+    </div>
+  </div>
+
+</body>
+</html>
